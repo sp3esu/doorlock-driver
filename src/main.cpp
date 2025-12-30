@@ -1,0 +1,552 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Preferences.h>
+#include <rdm6300.h>
+#include "webui.h"
+
+// ============================================================================
+// CONFIGURABLE PIN DEFINITIONS
+// ============================================================================
+#define READER1_RX_PIN 16      // UART1 RX for Reader 1
+#define READER2_RX_PIN 17      // UART2 RX for Reader 2
+#define DOOR1_PIN 18           // Door 1 lock output (LOW = unlock)
+#define DOOR2_PIN 19           // Door 2 lock output (LOW = unlock)
+#define STATUS_LED_PIN 2       // Built-in LED for status indication
+
+// ============================================================================
+// CONFIGURABLE CONSTANTS
+// ============================================================================
+#define AP_SSID "CardReader-Setup"
+#define AP_PASSWORD "cardreader123"
+#define WIFI_CONNECT_TIMEOUT 10000  // 10 seconds
+#define LEARNING_MODE_TIMEOUT 30000 // 30 seconds
+#define MAX_CARDS 10
+#define SERIAL_BAUD 115200
+#define RFID_BAUD 9600
+
+// ============================================================================
+// DATA STRUCTURES
+// ============================================================================
+struct CardEntry {
+  uint32_t tagId;
+  uint8_t doorAccess;  // bit 0 = door1, bit 1 = door2
+  bool active;
+};
+
+// ============================================================================
+// GLOBAL STATE
+// ============================================================================
+// WiFi
+bool isAPMode = false;
+String storedSSID = "";
+String storedPassword = "";
+
+// Card storage
+CardEntry cards[MAX_CARDS];
+uint8_t cardCount = 0;
+
+// Door settings
+uint8_t door1UnlockTime = 5;  // seconds (1-30)
+uint8_t door2UnlockTime = 5;  // seconds (1-30)
+
+// Door state
+bool door1Unlocked = false;
+bool door2Unlocked = false;
+unsigned long door1UnlockStart = 0;
+unsigned long door2UnlockStart = 0;
+
+// Learning mode
+bool learningMode = false;
+uint8_t learningReader = 0;  // 1 or 2
+unsigned long learningStart = 0;
+uint32_t pendingCardId = 0;
+
+// Hardware
+HardwareSerial reader1Serial(1);
+HardwareSerial reader2Serial(2);
+Rdm6300 reader1;
+Rdm6300 reader2;
+WebServer server(80);
+Preferences preferences;
+
+// ============================================================================
+// STORAGE FUNCTIONS
+// ============================================================================
+void loadWiFiCredentials() {
+  preferences.begin("wifi", true);
+  storedSSID = preferences.getString("ssid", "");
+  storedPassword = preferences.getString("pass", "");
+  preferences.end();
+  Serial.printf("Loaded WiFi: SSID='%s'\n", storedSSID.c_str());
+}
+
+void saveWiFiCredentials(const String& ssid, const String& password) {
+  preferences.begin("wifi", false);
+  preferences.putString("ssid", ssid);
+  preferences.putString("pass", password);
+  preferences.end();
+  Serial.printf("Saved WiFi: SSID='%s'\n", ssid.c_str());
+}
+
+void loadDoorSettings() {
+  preferences.begin("doors", true);
+  door1UnlockTime = preferences.getUChar("door1_time", 5);
+  door2UnlockTime = preferences.getUChar("door2_time", 5);
+  preferences.end();
+
+  // Clamp values
+  door1UnlockTime = constrain(door1UnlockTime, 1, 30);
+  door2UnlockTime = constrain(door2UnlockTime, 1, 30);
+
+  Serial.printf("Loaded door settings: Door1=%ds, Door2=%ds\n", door1UnlockTime, door2UnlockTime);
+}
+
+void saveDoorSettings() {
+  preferences.begin("doors", false);
+  preferences.putUChar("door1_time", door1UnlockTime);
+  preferences.putUChar("door2_time", door2UnlockTime);
+  preferences.end();
+  Serial.printf("Saved door settings: Door1=%ds, Door2=%ds\n", door1UnlockTime, door2UnlockTime);
+}
+
+void loadCards() {
+  preferences.begin("cards", true);
+  cardCount = preferences.getUChar("count", 0);
+  if (cardCount > MAX_CARDS) cardCount = MAX_CARDS;
+
+  if (cardCount > 0) {
+    preferences.getBytes("data", cards, sizeof(CardEntry) * cardCount);
+  }
+  preferences.end();
+  Serial.printf("Loaded %d cards\n", cardCount);
+}
+
+void saveCards() {
+  preferences.begin("cards", false);
+  preferences.putUChar("count", cardCount);
+  preferences.putBytes("data", cards, sizeof(CardEntry) * cardCount);
+  preferences.end();
+  Serial.printf("Saved %d cards\n", cardCount);
+}
+
+// ============================================================================
+// CARD MANAGEMENT
+// ============================================================================
+int findCard(uint32_t tagId) {
+  for (int i = 0; i < cardCount; i++) {
+    if (cards[i].tagId == tagId) return i;
+  }
+  return -1;
+}
+
+bool addCard(uint32_t tagId, uint8_t doorAccess) {
+  // Check if exists
+  int idx = findCard(tagId);
+  if (idx >= 0) {
+    // Update existing
+    cards[idx].doorAccess = doorAccess;
+    cards[idx].active = true;
+    saveCards();
+    return true;
+  }
+
+  // Add new
+  if (cardCount >= MAX_CARDS) return false;
+
+  cards[cardCount].tagId = tagId;
+  cards[cardCount].doorAccess = doorAccess;
+  cards[cardCount].active = true;
+  cardCount++;
+  saveCards();
+  return true;
+}
+
+bool removeCard(uint32_t tagId) {
+  int idx = findCard(tagId);
+  if (idx < 0) return false;
+
+  // Shift remaining cards
+  for (int i = idx; i < cardCount - 1; i++) {
+    cards[i] = cards[i + 1];
+  }
+  cardCount--;
+  saveCards();
+  return true;
+}
+
+bool hasAccess(uint32_t tagId, uint8_t door) {
+  int idx = findCard(tagId);
+  if (idx < 0) return false;
+  if (!cards[idx].active) return false;
+  return (cards[idx].doorAccess & (1 << (door - 1))) != 0;
+}
+
+// ============================================================================
+// DOOR CONTROL
+// ============================================================================
+void unlockDoor(uint8_t door) {
+  if (door == 1) {
+    digitalWrite(DOOR1_PIN, LOW);
+    door1Unlocked = true;
+    door1UnlockStart = millis();
+    Serial.println("Door 1 UNLOCKED");
+  } else if (door == 2) {
+    digitalWrite(DOOR2_PIN, LOW);
+    door2Unlocked = true;
+    door2UnlockStart = millis();
+    Serial.println("Door 2 UNLOCKED");
+  }
+}
+
+void lockDoor(uint8_t door) {
+  if (door == 1) {
+    digitalWrite(DOOR1_PIN, HIGH);
+    door1Unlocked = false;
+    Serial.println("Door 1 LOCKED");
+  } else if (door == 2) {
+    digitalWrite(DOOR2_PIN, HIGH);
+    door2Unlocked = false;
+    Serial.println("Door 2 LOCKED");
+  }
+}
+
+void handleDoorTimers() {
+  unsigned long now = millis();
+
+  if (door1Unlocked && (now - door1UnlockStart >= door1UnlockTime * 1000UL)) {
+    lockDoor(1);
+  }
+
+  if (door2Unlocked && (now - door2UnlockStart >= door2UnlockTime * 1000UL)) {
+    lockDoor(2);
+  }
+}
+
+// ============================================================================
+// WIFI MANAGER
+// ============================================================================
+void startAPMode() {
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_SSID, AP_PASSWORD);
+  isAPMode = true;
+
+  IPAddress ip = WiFi.softAPIP();
+  Serial.printf("AP Mode started. SSID: %s, IP: %s\n", AP_SSID, ip.toString().c_str());
+
+  // Blink LED to indicate AP mode
+  digitalWrite(STATUS_LED_PIN, HIGH);
+}
+
+bool connectToWiFi() {
+  if (storedSSID.length() == 0) {
+    Serial.println("No WiFi credentials stored");
+    return false;
+  }
+
+  Serial.printf("Connecting to WiFi: %s\n", storedSSID.c_str());
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(storedSSID.c_str(), storedPassword.c_str());
+
+  unsigned long start = millis();
+  while (WiFi.status() != WL_CONNECTED) {
+    if (millis() - start > WIFI_CONNECT_TIMEOUT) {
+      Serial.println("WiFi connection timeout");
+      return false;
+    }
+    delay(100);
+    Serial.print(".");
+  }
+
+  Serial.printf("\nConnected! IP: %s\n", WiFi.localIP().toString().c_str());
+  isAPMode = false;
+  digitalWrite(STATUS_LED_PIN, LOW);
+  return true;
+}
+
+void setupWiFi() {
+  loadWiFiCredentials();
+
+  if (!connectToWiFi()) {
+    startAPMode();
+  }
+}
+
+// ============================================================================
+// WEB SERVER HANDLERS
+// ============================================================================
+void handleRoot() {
+  server.send(200, "text/html", WEBUI_HTML);
+}
+
+void handleApiStatus() {
+  String json = "{";
+  json += "\"apMode\":" + String(isAPMode ? "true" : "false") + ",";
+  json += "\"ssid\":\"" + (isAPMode ? String(AP_SSID) : storedSSID) + "\",";
+  json += "\"ip\":\"" + (isAPMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString()) + "\",";
+  json += "\"cardCount\":" + String(cardCount) + ",";
+  json += "\"maxCards\":" + String(MAX_CARDS) + ",";
+  json += "\"door1Time\":" + String(door1UnlockTime) + ",";
+  json += "\"door2Time\":" + String(door2UnlockTime) + ",";
+  json += "\"door1Unlocked\":" + String(door1Unlocked ? "true" : "false") + ",";
+  json += "\"door2Unlocked\":" + String(door2Unlocked ? "true" : "false");
+  json += "}";
+
+  server.send(200, "application/json", json);
+}
+
+void handleApiConfig() {
+  if (server.method() == HTTP_GET) {
+    String json = "{";
+    json += "\"door1Time\":" + String(door1UnlockTime) + ",";
+    json += "\"door2Time\":" + String(door2UnlockTime);
+    json += "}";
+    server.send(200, "application/json", json);
+  } else if (server.method() == HTTP_POST) {
+    if (server.hasArg("door1Time")) {
+      door1UnlockTime = constrain(server.arg("door1Time").toInt(), 1, 30);
+    }
+    if (server.hasArg("door2Time")) {
+      door2UnlockTime = constrain(server.arg("door2Time").toInt(), 1, 30);
+    }
+    saveDoorSettings();
+    server.send(200, "application/json", "{\"success\":true}");
+  }
+}
+
+void handleApiWifi() {
+  if (server.method() != HTTP_POST) {
+    server.send(405, "application/json", "{\"error\":\"Method not allowed\"}");
+    return;
+  }
+
+  String ssid = server.arg("ssid");
+  String password = server.arg("password");
+
+  if (ssid.length() == 0) {
+    server.send(400, "application/json", "{\"error\":\"SSID required\"}");
+    return;
+  }
+
+  saveWiFiCredentials(ssid, password);
+  server.send(200, "application/json", "{\"success\":true,\"message\":\"Rebooting...\"}");
+
+  delay(1000);
+  ESP.restart();
+}
+
+void handleApiCards() {
+  if (server.method() == HTTP_GET) {
+    String json = "[";
+    for (int i = 0; i < cardCount; i++) {
+      if (i > 0) json += ",";
+      json += "{";
+      json += "\"id\":" + String(cards[i].tagId) + ",";
+      json += "\"door1\":" + String((cards[i].doorAccess & 1) ? "true" : "false") + ",";
+      json += "\"door2\":" + String((cards[i].doorAccess & 2) ? "true" : "false") + ",";
+      json += "\"active\":" + String(cards[i].active ? "true" : "false");
+      json += "}";
+    }
+    json += "]";
+    server.send(200, "application/json", json);
+  }
+  else if (server.method() == HTTP_POST) {
+    uint32_t tagId = strtoul(server.arg("id").c_str(), NULL, 10);
+    bool door1 = server.arg("door1") == "true" || server.arg("door1") == "1";
+    bool door2 = server.arg("door2") == "true" || server.arg("door2") == "1";
+    uint8_t access = (door1 ? 1 : 0) | (door2 ? 2 : 0);
+
+    if (tagId == 0) {
+      server.send(400, "application/json", "{\"error\":\"Invalid card ID\"}");
+      return;
+    }
+
+    if (addCard(tagId, access)) {
+      server.send(200, "application/json", "{\"success\":true}");
+    } else {
+      server.send(400, "application/json", "{\"error\":\"Card limit reached\"}");
+    }
+  }
+  else if (server.method() == HTTP_DELETE) {
+    uint32_t tagId = strtoul(server.arg("id").c_str(), NULL, 10);
+    if (removeCard(tagId)) {
+      server.send(200, "application/json", "{\"success\":true}");
+    } else {
+      server.send(404, "application/json", "{\"error\":\"Card not found\"}");
+    }
+  }
+}
+
+void handleApiLearnStart() {
+  String path = server.uri();
+  uint8_t readerNum = 0;
+
+  if (path == "/api/learn/1") readerNum = 1;
+  else if (path == "/api/learn/2") readerNum = 2;
+
+  if (readerNum == 0) {
+    server.send(400, "application/json", "{\"error\":\"Invalid reader\"}");
+    return;
+  }
+
+  learningMode = true;
+  learningReader = readerNum;
+  learningStart = millis();
+  pendingCardId = 0;
+
+  Serial.printf("Learning mode started for reader %d\n", readerNum);
+  server.send(200, "application/json", "{\"success\":true}");
+}
+
+void handleApiLearnStatus() {
+  String json = "{";
+  json += "\"active\":" + String(learningMode ? "true" : "false") + ",";
+  json += "\"reader\":" + String(learningReader) + ",";
+  json += "\"pendingCardId\":" + String(pendingCardId) + ",";
+
+  if (learningMode) {
+    unsigned long elapsed = millis() - learningStart;
+    unsigned long remaining = (elapsed < LEARNING_MODE_TIMEOUT) ?
+                              (LEARNING_MODE_TIMEOUT - elapsed) / 1000 : 0;
+    json += "\"timeoutRemaining\":" + String(remaining);
+  } else {
+    json += "\"timeoutRemaining\":0";
+  }
+
+  json += "}";
+  server.send(200, "application/json", json);
+}
+
+void handleApiLearnCancel() {
+  learningMode = false;
+  learningReader = 0;
+  pendingCardId = 0;
+  Serial.println("Learning mode cancelled");
+  server.send(200, "application/json", "{\"success\":true}");
+}
+
+void handleApiTestDoor() {
+  String path = server.uri();
+  uint8_t doorNum = 0;
+
+  if (path == "/api/test/door1") doorNum = 1;
+  else if (path == "/api/test/door2") doorNum = 2;
+
+  if (doorNum == 0) {
+    server.send(400, "application/json", "{\"error\":\"Invalid door\"}");
+    return;
+  }
+
+  unlockDoor(doorNum);
+  server.send(200, "application/json", "{\"success\":true}");
+}
+
+void setupWebServer() {
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/api/status", HTTP_GET, handleApiStatus);
+  server.on("/api/config", handleApiConfig);
+  server.on("/api/wifi", HTTP_POST, handleApiWifi);
+  server.on("/api/cards", handleApiCards);
+  server.on("/api/learn/1", HTTP_POST, handleApiLearnStart);
+  server.on("/api/learn/2", HTTP_POST, handleApiLearnStart);
+  server.on("/api/learn/status", HTTP_GET, handleApiLearnStatus);
+  server.on("/api/learn/cancel", HTTP_POST, handleApiLearnCancel);
+  server.on("/api/test/door1", HTTP_POST, handleApiTestDoor);
+  server.on("/api/test/door2", HTTP_POST, handleApiTestDoor);
+
+  server.begin();
+  Serial.println("Web server started");
+}
+
+// ============================================================================
+// CARD READER HANDLING
+// ============================================================================
+void setupReaders() {
+  reader1Serial.begin(RFID_BAUD, SERIAL_8N1, READER1_RX_PIN, -1);
+  reader2Serial.begin(RFID_BAUD, SERIAL_8N1, READER2_RX_PIN, -1);
+  reader1.begin(&reader1Serial);
+  reader2.begin(&reader2Serial);
+  Serial.println("Card readers initialized");
+}
+
+void processCard(uint32_t tagId, uint8_t readerNum) {
+  Serial.printf("Card %lu detected on reader %d\n", tagId, readerNum);
+
+  // Check if in learning mode
+  if (learningMode && learningReader == readerNum) {
+    pendingCardId = tagId;
+    learningMode = false;
+    Serial.printf("Card %lu captured in learning mode\n", tagId);
+    return;
+  }
+
+  // Normal access check
+  if (hasAccess(tagId, readerNum)) {
+    Serial.printf("Access GRANTED for card %lu on door %d\n", tagId, readerNum);
+    unlockDoor(readerNum);
+  } else {
+    Serial.printf("Access DENIED for card %lu on door %d\n", tagId, readerNum);
+  }
+}
+
+void handleReaders() {
+  // Check reader 1
+  uint32_t tag1 = reader1.get_new_tag_id();
+  if (tag1) {
+    processCard(tag1, 1);
+  }
+
+  // Check reader 2
+  uint32_t tag2 = reader2.get_new_tag_id();
+  if (tag2) {
+    processCard(tag2, 2);
+  }
+}
+
+void handleLearningTimeout() {
+  if (learningMode && (millis() - learningStart > LEARNING_MODE_TIMEOUT)) {
+    learningMode = false;
+    learningReader = 0;
+    Serial.println("Learning mode timeout");
+  }
+}
+
+// ============================================================================
+// SETUP & LOOP
+// ============================================================================
+void setup() {
+  Serial.begin(SERIAL_BAUD);
+  delay(1000);
+  Serial.println("\n\n=== Card Reader System ===");
+
+  // Initialize pins
+  pinMode(STATUS_LED_PIN, OUTPUT);
+  pinMode(DOOR1_PIN, OUTPUT);
+  pinMode(DOOR2_PIN, OUTPUT);
+
+  // Start with doors locked (HIGH = locked)
+  digitalWrite(DOOR1_PIN, HIGH);
+  digitalWrite(DOOR2_PIN, HIGH);
+  digitalWrite(STATUS_LED_PIN, LOW);
+
+  // Load configuration
+  loadDoorSettings();
+  loadCards();
+
+  // Initialize hardware
+  setupReaders();
+  setupWiFi();
+  setupWebServer();
+
+  Serial.println("System ready!");
+}
+
+void loop() {
+  server.handleClient();
+  handleReaders();
+  handleDoorTimers();
+  handleLearningTimeout();
+
+  // Small delay to prevent watchdog issues
+  delay(10);
+}
