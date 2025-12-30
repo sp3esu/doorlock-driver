@@ -410,29 +410,104 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       color: var(--muted-foreground);
       margin-bottom: 0.75rem;
     }
+
+    .lang-select {
+      padding: 0.25rem 0.5rem;
+      font-size: 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--background);
+      color: var(--foreground);
+      cursor: pointer;
+    }
+
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+    }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <h1>Card Reader System</h1>
-      <p class="subtitle" id="statusText">Loading...</p>
+      <div class="header-row">
+        <div>
+          <h1 data-i18n="title">System Czytnika Kart</h1>
+          <p class="subtitle" id="statusText" data-i18n="statusLoading">Ładowanie...</p>
+        </div>
+        <select id="langSelect" class="lang-select" onchange="setLanguage(this.value)">
+          <option value="pl">Polski</option>
+          <option value="en">English</option>
+        </select>
+      </div>
     </header>
+
+    <!-- Learning Mode Indicator -->
+    <div class="learning-indicator" id="learningIndicator">
+      <div class="flex flex-center gap-2 mb-2">
+        <span class="spinner"></span>
+        <strong data-i18n="learningModeActive">Tryb Uczenia Aktywny</strong>
+      </div>
+      <p class="text-sm"><span data-i18n="waitingForCard">Oczekiwanie na kartę przy czytniku</span> <span id="learningReader">1</span>... (<span id="learningTimeout">30</span>s <span data-i18n="remaining">pozostało</span>)</p>
+      <button class="btn btn-secondary btn-sm mt-2" onclick="cancelLearning()" data-i18n="cancel">Anuluj</button>
+    </div>
+
+    <!-- Card Management -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title" data-i18n="cardManagement">Zarządzanie Kartami</span>
+        <span class="text-sm text-muted"><span id="cardCount">0</span>/<span id="maxCards">10</span> <span data-i18n="cards">kart</span></span>
+      </div>
+
+      <div class="section-title" data-i18n="learnNewCard">Dodaj Nową Kartę</div>
+      <div class="grid grid-2 mb-4">
+        <button class="btn btn-success" onclick="startLearning(1)" id="learnBtn1" data-i18n="learnOnReader1">Dodaj przy Czytniku 1</button>
+        <button class="btn btn-success" onclick="startLearning(2)" id="learnBtn2" data-i18n="learnOnReader2">Dodaj przy Czytniku 2</button>
+      </div>
+
+      <!-- Pending Card (after learning) -->
+      <div id="pendingCardSection" style="display:none" class="mb-4">
+        <div class="section-title" data-i18n="newCardDetected">Wykryto Nową Kartę</div>
+        <div style="background:var(--secondary);padding:1rem;border-radius:var(--radius)">
+          <p class="mb-2"><strong data-i18n="cardId">ID Karty:</strong> <span id="pendingCardId"></span></p>
+          <div class="flex gap-2 mb-2">
+            <label class="checkbox-wrapper">
+              <input type="checkbox" id="pendingDoor1" checked>
+              <span data-i18n="door1">Drzwi 1</span>
+            </label>
+            <label class="checkbox-wrapper">
+              <input type="checkbox" id="pendingDoor2" checked>
+              <span data-i18n="door2">Drzwi 2</span>
+            </label>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn btn-primary" onclick="savePendingCard()" data-i18n="addCard">Dodaj Kartę</button>
+            <button class="btn btn-secondary" onclick="cancelPendingCard()" data-i18n="cancel">Anuluj</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-title" data-i18n="registeredCards">Zarejestrowane Karty</div>
+      <div id="cardsTable">
+        <div class="empty-state" data-i18n="noCardsRegistered">Brak zarejestrowanych kart</div>
+      </div>
+    </div>
 
     <!-- Status Overview -->
     <div class="card">
       <div class="card-header">
-        <span class="card-title">System Status</span>
+        <span class="card-title" data-i18n="systemStatus">Status Systemu</span>
         <span class="badge" id="wifiMode">--</span>
       </div>
       <div class="grid grid-2">
         <div class="stat-card">
           <div class="stat-value" id="cardCountDisplay">0</div>
-          <div class="stat-label">Cards Registered</div>
+          <div class="stat-label" data-i18n="cardsRegistered">Zarejestrowane Karty</div>
         </div>
         <div class="stat-card">
           <div class="stat-value" id="ipDisplay">--</div>
-          <div class="stat-label">IP Address</div>
+          <div class="stat-label" data-i18n="ipAddress">Adres IP</div>
         </div>
       </div>
     </div>
@@ -440,115 +515,213 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     <!-- Door Status & Control -->
     <div class="card">
       <div class="card-header">
-        <span class="card-title">Door Control</span>
+        <span class="card-title" data-i18n="doorControl">Sterowanie Drzwiami</span>
       </div>
       <div class="grid grid-2">
         <div>
           <div class="flex flex-between flex-center mb-2">
             <span class="door-status">
               <span class="status-dot" id="door1Dot"></span>
-              Door 1
+              <span data-i18n="door1">Drzwi 1</span>
             </span>
-            <span class="badge" id="door1Status">Locked</span>
+            <span class="badge" id="door1Status" data-i18n="locked">Zamknięte</span>
           </div>
           <div class="flex flex-between flex-center gap-2 mb-4">
-            <label class="text-sm text-muted" style="margin:0">Unlock time:</label>
+            <label class="text-sm text-muted" style="margin:0" data-i18n="unlockTime">Czas otwarcia:</label>
             <input type="range" id="door1Time" min="1" max="30" value="5" style="flex:1">
             <span class="range-value"><span id="door1TimeVal">5</span>s</span>
           </div>
-          <button class="btn btn-secondary btn-block btn-sm" onclick="testDoor(1)">Test Unlock</button>
+          <button class="btn btn-secondary btn-block btn-sm" onclick="testDoor(1)" data-i18n="testUnlock">Test Otwarcia</button>
         </div>
         <div>
           <div class="flex flex-between flex-center mb-2">
             <span class="door-status">
               <span class="status-dot" id="door2Dot"></span>
-              Door 2
+              <span data-i18n="door2">Drzwi 2</span>
             </span>
-            <span class="badge" id="door2Status">Locked</span>
+            <span class="badge" id="door2Status" data-i18n="locked">Zamknięte</span>
           </div>
           <div class="flex flex-between flex-center gap-2 mb-4">
-            <label class="text-sm text-muted" style="margin:0">Unlock time:</label>
+            <label class="text-sm text-muted" style="margin:0" data-i18n="unlockTime">Czas otwarcia:</label>
             <input type="range" id="door2Time" min="1" max="30" value="5" style="flex:1">
             <span class="range-value"><span id="door2TimeVal">5</span>s</span>
           </div>
-          <button class="btn btn-secondary btn-block btn-sm" onclick="testDoor(2)">Test Unlock</button>
+          <button class="btn btn-secondary btn-block btn-sm" onclick="testDoor(2)" data-i18n="testUnlock">Test Otwarcia</button>
         </div>
       </div>
-      <button class="btn btn-primary btn-block mt-4" onclick="saveConfig()">Save Door Settings</button>
-    </div>
-
-    <!-- Learning Mode Indicator -->
-    <div class="learning-indicator" id="learningIndicator">
-      <div class="flex flex-center gap-2 mb-2">
-        <span class="spinner"></span>
-        <strong>Learning Mode Active</strong>
-      </div>
-      <p class="text-sm">Waiting for card on Reader <span id="learningReader">1</span>... (<span id="learningTimeout">30</span>s remaining)</p>
-      <button class="btn btn-secondary btn-sm mt-2" onclick="cancelLearning()">Cancel</button>
-    </div>
-
-    <!-- Card Management -->
-    <div class="card">
-      <div class="card-header">
-        <span class="card-title">Card Management</span>
-        <span class="text-sm text-muted"><span id="cardCount">0</span>/<span id="maxCards">10</span> cards</span>
-      </div>
-
-      <div class="section-title">Learn New Card</div>
-      <div class="grid grid-2 mb-4">
-        <button class="btn btn-success" onclick="startLearning(1)" id="learnBtn1">Learn on Reader 1</button>
-        <button class="btn btn-success" onclick="startLearning(2)" id="learnBtn2">Learn on Reader 2</button>
-      </div>
-
-      <!-- Pending Card (after learning) -->
-      <div id="pendingCardSection" style="display:none" class="mb-4">
-        <div class="section-title">New Card Detected</div>
-        <div style="background:var(--secondary);padding:1rem;border-radius:var(--radius)">
-          <p class="mb-2"><strong>Card ID:</strong> <span id="pendingCardId"></span></p>
-          <div class="flex gap-2 mb-2">
-            <label class="checkbox-wrapper">
-              <input type="checkbox" id="pendingDoor1" checked>
-              Door 1
-            </label>
-            <label class="checkbox-wrapper">
-              <input type="checkbox" id="pendingDoor2" checked>
-              Door 2
-            </label>
-          </div>
-          <div class="flex gap-2">
-            <button class="btn btn-primary" onclick="savePendingCard()">Add Card</button>
-            <button class="btn btn-secondary" onclick="cancelPendingCard()">Cancel</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="section-title">Registered Cards</div>
-      <div id="cardsTable">
-        <div class="empty-state">No cards registered</div>
-      </div>
+      <button class="btn btn-primary btn-block mt-4" onclick="saveConfig()" data-i18n="saveDoorSettings">Zapisz Ustawienia Drzwi</button>
     </div>
 
     <!-- WiFi Configuration -->
     <div class="card">
       <div class="card-header">
-        <span class="card-title">WiFi Configuration</span>
+        <span class="card-title" data-i18n="wifiConfiguration">Konfiguracja WiFi</span>
       </div>
       <div class="form-group">
-        <label for="wifiSSID">Network Name (SSID)</label>
-        <input type="text" id="wifiSSID" placeholder="Enter WiFi network name">
+        <label for="wifiSSID" data-i18n="networkName">Nazwa Sieci (SSID)</label>
+        <input type="text" id="wifiSSID" data-i18n-placeholder="enterNetworkName" placeholder="Wprowadź nazwę sieci WiFi">
       </div>
       <div class="form-group">
-        <label for="wifiPassword">Password</label>
-        <input type="password" id="wifiPassword" placeholder="Enter WiFi password">
+        <label for="wifiPassword" data-i18n="password">Hasło</label>
+        <input type="password" id="wifiPassword" data-i18n-placeholder="enterPassword" placeholder="Wprowadź hasło WiFi">
       </div>
-      <p class="text-sm text-muted mb-4">Warning: Saving WiFi settings will reboot the device.</p>
-      <button class="btn btn-primary btn-block" onclick="saveWifi()">Save & Reboot</button>
+      <p class="text-sm text-muted mb-4" data-i18n="wifiWarning">Uwaga: Zapisanie ustawień WiFi spowoduje restart urządzenia.</p>
+      <button class="btn btn-primary btn-block" onclick="saveWifi()" data-i18n="saveAndReboot">Zapisz i Uruchom Ponownie</button>
     </div>
   </div>
 
   <div class="toast" id="toast"></div>
 
   <script>
+    // Translation system
+    const translations = {
+      pl: {
+        title: "System Czytnika Kart",
+        statusLoading: "Ładowanie...",
+        systemStatus: "Status Systemu",
+        cardsRegistered: "Zarejestrowane Karty",
+        ipAddress: "Adres IP",
+        doorControl: "Sterowanie Drzwiami",
+        door1: "Drzwi 1",
+        door2: "Drzwi 2",
+        locked: "Zamknięte",
+        unlocked: "Otwarte",
+        unlockTime: "Czas otwarcia:",
+        testUnlock: "Test Otwarcia",
+        saveDoorSettings: "Zapisz Ustawienia Drzwi",
+        learningModeActive: "Tryb Uczenia Aktywny",
+        waitingForCard: "Oczekiwanie na kartę przy czytniku",
+        remaining: "pozostało",
+        cancel: "Anuluj",
+        cardManagement: "Zarządzanie Kartami",
+        cards: "kart",
+        learnNewCard: "Dodaj Nową Kartę",
+        learnOnReader1: "Dodaj przy Czytniku 1",
+        learnOnReader2: "Dodaj przy Czytniku 2",
+        newCardDetected: "Wykryto Nową Kartę",
+        cardId: "ID Karty:",
+        addCard: "Dodaj Kartę",
+        registeredCards: "Zarejestrowane Karty",
+        noCardsRegistered: "Brak zarejestrowanych kart",
+        delete: "Usuń",
+        wifiConfiguration: "Konfiguracja WiFi",
+        networkName: "Nazwa Sieci (SSID)",
+        enterNetworkName: "Wprowadź nazwę sieci WiFi",
+        password: "Hasło",
+        enterPassword: "Wprowadź hasło WiFi",
+        wifiWarning: "Uwaga: Zapisanie ustawień WiFi spowoduje restart urządzenia.",
+        saveAndReboot: "Zapisz i Uruchom Ponownie",
+        settingsSaved: "Ustawienia zapisane",
+        failedToSave: "Nie udało się zapisać ustawień",
+        doorUnlocked: "otwarte",
+        failedToTestDoor: "Nie udało się otworzyć drzwi",
+        failedToStartLearning: "Nie udało się uruchomić trybu uczenia",
+        cardDetected: "Wykryto kartę!",
+        learningEnded: "Tryb uczenia zakończony",
+        learningCancelled: "Uczenie anulowane",
+        failedToCancel: "Nie udało się anulować",
+        cardAdded: "Karta dodana",
+        failedToAddCard: "Nie udało się dodać karty",
+        cardUpdated: "Karta zaktualizowana",
+        failedToUpdateCard: "Nie udało się zaktualizować karty",
+        cardDeleted: "Karta usunięta",
+        failedToDeleteCard: "Nie udało się usunąć karty",
+        enterNetworkNameError: "Wprowadź nazwę sieci",
+        saveWifiConfirm: "Zapisać ustawienia WiFi i uruchomić ponownie?",
+        rebooting: "Restartowanie...",
+        failedToSaveWifi: "Nie udało się zapisać WiFi",
+        deleteCardConfirm: "Usunąć tę kartę?",
+        setupMode: "Tryb Konfiguracji - Połącz się, aby skonfigurować WiFi",
+        connectedTo: "Połączono z",
+        apMode: "Tryb AP",
+        station: "Połączony"
+      },
+      en: {
+        title: "Card Reader System",
+        statusLoading: "Loading...",
+        systemStatus: "System Status",
+        cardsRegistered: "Cards Registered",
+        ipAddress: "IP Address",
+        doorControl: "Door Control",
+        door1: "Door 1",
+        door2: "Door 2",
+        locked: "Locked",
+        unlocked: "Unlocked",
+        unlockTime: "Unlock time:",
+        testUnlock: "Test Unlock",
+        saveDoorSettings: "Save Door Settings",
+        learningModeActive: "Learning Mode Active",
+        waitingForCard: "Waiting for card on Reader",
+        remaining: "remaining",
+        cancel: "Cancel",
+        cardManagement: "Card Management",
+        cards: "cards",
+        learnNewCard: "Learn New Card",
+        learnOnReader1: "Learn on Reader 1",
+        learnOnReader2: "Learn on Reader 2",
+        newCardDetected: "New Card Detected",
+        cardId: "Card ID:",
+        addCard: "Add Card",
+        registeredCards: "Registered Cards",
+        noCardsRegistered: "No cards registered",
+        delete: "Delete",
+        wifiConfiguration: "WiFi Configuration",
+        networkName: "Network Name (SSID)",
+        enterNetworkName: "Enter WiFi network name",
+        password: "Password",
+        enterPassword: "Enter WiFi password",
+        wifiWarning: "Warning: Saving WiFi settings will reboot the device.",
+        saveAndReboot: "Save & Reboot",
+        settingsSaved: "Settings saved",
+        failedToSave: "Failed to save settings",
+        doorUnlocked: "unlocked",
+        failedToTestDoor: "Failed to test door",
+        failedToStartLearning: "Failed to start learning mode",
+        cardDetected: "Card detected!",
+        learningEnded: "Learning mode ended",
+        learningCancelled: "Learning cancelled",
+        failedToCancel: "Failed to cancel",
+        cardAdded: "Card added",
+        failedToAddCard: "Failed to add card",
+        cardUpdated: "Card updated",
+        failedToUpdateCard: "Failed to update card",
+        cardDeleted: "Card deleted",
+        failedToDeleteCard: "Failed to delete card",
+        enterNetworkNameError: "Please enter network name",
+        saveWifiConfirm: "Save WiFi settings and reboot?",
+        rebooting: "Rebooting...",
+        failedToSaveWifi: "Failed to save WiFi",
+        deleteCardConfirm: "Delete this card?",
+        setupMode: "Setup Mode - Connect to configure WiFi",
+        connectedTo: "Connected to",
+        apMode: "AP Mode",
+        station: "Station"
+      }
+    };
+
+    let currentLang = localStorage.getItem('lang') || 'pl';
+
+    function t(key) {
+      return translations[currentLang][key] || translations['en'][key] || key;
+    }
+
+    function setLanguage(lang) {
+      currentLang = lang;
+      localStorage.setItem('lang', lang);
+      document.getElementById('langSelect').value = lang;
+      applyTranslations();
+      loadCards();
+    }
+
+    function applyTranslations() {
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        el.textContent = t(el.dataset.i18n);
+      });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+        el.placeholder = t(el.dataset.i18nPlaceholder);
+      });
+    }
+
     let pollingInterval = null;
     let currentPendingCard = 0;
 
@@ -576,8 +749,8 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       try {
         const status = await api('/api/status');
         document.getElementById('statusText').textContent =
-          status.apMode ? 'Setup Mode - Connect to configure WiFi' : 'Connected to ' + status.ssid;
-        document.getElementById('wifiMode').textContent = status.apMode ? 'AP Mode' : 'Station';
+          status.apMode ? t('setupMode') : t('connectedTo') + ' ' + status.ssid;
+        document.getElementById('wifiMode').textContent = status.apMode ? t('apMode') : t('station');
         document.getElementById('wifiMode').className = 'badge ' + (status.apMode ? 'warning' : 'success');
         document.getElementById('cardCountDisplay').textContent = status.cardCount;
         document.getElementById('cardCount').textContent = status.cardCount;
@@ -602,7 +775,7 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       const dot = document.getElementById('door' + door + 'Dot');
       const badge = document.getElementById('door' + door + 'Status');
       dot.className = 'status-dot' + (unlocked ? ' unlocked' : '');
-      badge.textContent = unlocked ? 'Unlocked' : 'Locked';
+      badge.textContent = unlocked ? t('unlocked') : t('locked');
       badge.className = 'badge ' + (unlocked ? 'success' : '');
     }
 
@@ -613,17 +786,17 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         const container = document.getElementById('cardsTable');
 
         if (cards.length === 0) {
-          container.innerHTML = '<div class="empty-state">No cards registered</div>';
+          container.innerHTML = '<div class="empty-state">' + t('noCardsRegistered') + '</div>';
           return;
         }
 
-        let html = '<table><thead><tr><th>Card ID</th><th>Door 1</th><th>Door 2</th><th></th></tr></thead><tbody>';
+        let html = '<table><thead><tr><th>' + t('cardId').replace(':', '') + '</th><th>' + t('door1') + '</th><th>' + t('door2') + '</th><th></th></tr></thead><tbody>';
         for (const card of cards) {
           html += '<tr>';
           html += '<td>' + card.id + '</td>';
           html += '<td><input type="checkbox" ' + (card.door1 ? 'checked' : '') + ' onchange="updateCard(' + card.id + ', this.checked, ' + card.door2 + ')"></td>';
           html += '<td><input type="checkbox" ' + (card.door2 ? 'checked' : '') + ' onchange="updateCard(' + card.id + ', ' + card.door1 + ', this.checked)"></td>';
-          html += '<td><button class="btn btn-destructive btn-sm" onclick="deleteCard(' + card.id + ')">Delete</button></td>';
+          html += '<td><button class="btn btn-destructive btn-sm" onclick="deleteCard(' + card.id + ')">' + t('delete') + '</button></td>';
           html += '</tr>';
         }
         html += '</tbody></table>';
@@ -648,9 +821,9 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           door1Time: document.getElementById('door1Time').value,
           door2Time: document.getElementById('door2Time').value
         });
-        showToast('Settings saved');
+        showToast(t('settingsSaved'));
       } catch (e) {
-        showToast('Failed to save settings', true);
+        showToast(t('failedToSave'), true);
       }
     }
 
@@ -658,10 +831,10 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     async function testDoor(door) {
       try {
         await api('/api/test/door' + door, 'POST');
-        showToast('Door ' + door + ' unlocked');
+        showToast(t('door' + door) + ' ' + t('doorUnlocked'));
         setTimeout(loadStatus, 500);
       } catch (e) {
-        showToast('Failed to test door', true);
+        showToast(t('failedToTestDoor'), true);
       }
     }
 
@@ -677,7 +850,7 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         // Start polling
         pollingInterval = setInterval(pollLearningStatus, 1000);
       } catch (e) {
-        showToast('Failed to start learning mode', true);
+        showToast(t('failedToStartLearning'), true);
       }
     }
 
@@ -694,11 +867,11 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           document.getElementById('pendingCardSection').style.display = 'block';
           document.getElementById('pendingDoor1').checked = true;
           document.getElementById('pendingDoor2').checked = true;
-          showToast('Card detected!');
+          showToast(t('cardDetected'));
         } else if (!status.active) {
           // Timeout or cancelled
           stopPolling();
-          showToast('Learning mode ended');
+          showToast(t('learningEnded'));
         }
       } catch (e) {
         stopPolling();
@@ -719,9 +892,9 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       try {
         await api('/api/learn/cancel', 'POST');
         stopPolling();
-        showToast('Learning cancelled');
+        showToast(t('learningCancelled'));
       } catch (e) {
-        showToast('Failed to cancel', true);
+        showToast(t('failedToCancel'), true);
       }
     }
 
@@ -735,11 +908,11 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         });
         document.getElementById('pendingCardSection').style.display = 'none';
         currentPendingCard = 0;
-        showToast('Card added');
+        showToast(t('cardAdded'));
         loadCards();
         loadStatus();
       } catch (e) {
-        showToast('Failed to add card', true);
+        showToast(t('failedToAddCard'), true);
       }
     }
 
@@ -752,22 +925,22 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     async function updateCard(id, door1, door2) {
       try {
         await api('/api/cards', 'POST', { id, door1, door2 });
-        showToast('Card updated');
+        showToast(t('cardUpdated'));
       } catch (e) {
-        showToast('Failed to update card', true);
+        showToast(t('failedToUpdateCard'), true);
         loadCards();
       }
     }
 
     async function deleteCard(id) {
-      if (!confirm('Delete this card?')) return;
+      if (!confirm(t('deleteCardConfirm'))) return;
       try {
         await api('/api/cards', 'DELETE', { id });
-        showToast('Card deleted');
+        showToast(t('cardDeleted'));
         loadCards();
         loadStatus();
       } catch (e) {
-        showToast('Failed to delete card', true);
+        showToast(t('failedToDeleteCard'), true);
       }
     }
 
@@ -777,21 +950,23 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       const password = document.getElementById('wifiPassword').value;
 
       if (!ssid) {
-        showToast('Please enter network name', true);
+        showToast(t('enterNetworkNameError'), true);
         return;
       }
 
-      if (!confirm('Save WiFi settings and reboot?')) return;
+      if (!confirm(t('saveWifiConfirm'))) return;
 
       try {
         await api('/api/wifi', 'POST', { ssid, password });
-        showToast('Rebooting...');
+        showToast(t('rebooting'));
       } catch (e) {
-        showToast('Failed to save WiFi', true);
+        showToast(t('failedToSaveWifi'), true);
       }
     }
 
-    // Initial load
+    // Initial load - set language selector and apply translations
+    document.getElementById('langSelect').value = currentLang;
+    applyTranslations();
     loadStatus();
     loadCards();
 
