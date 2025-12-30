@@ -27,7 +27,7 @@
 // OPERATING PARAMETERS
 // ============================================================================
 #define LEARNING_MODE_TIMEOUT 30000  // 30 seconds
-#define MAX_CARDS 10
+#define MAX_CARDS 100
 #define SERIAL_BAUD 115200
 #define RFID_BAUD 9600
 
