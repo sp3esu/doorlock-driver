@@ -35,7 +35,7 @@ pio run --target clean
 
 ### Pin Configuration
 
-All pins are configurable in `src/main.cpp`:
+All pins are configurable in `src/config.h`:
 
 ```
 ESP32 Pin    Function              Notes
@@ -72,6 +72,7 @@ ESP32 GPIO cannot directly drive electromagnetic locks (current too high).
 | File | Description |
 |------|-------------|
 | `src/main.cpp` | Main application with all logic (WiFi, web server, card readers, door control) |
+| `src/config.h` | All configurable constants (pins, timeouts, credentials) |
 | `src/webui.h` | Embedded HTML/CSS/JS for web panel (PROGMEM) |
 | `platformio.ini` | Build configuration and dependencies |
 
@@ -145,15 +146,39 @@ Uses ESP32 Preferences (NVS) with three namespaces:
 
 ## Configuration Constants
 
-Located at top of `src/main.cpp`:
+All configuration is centralized in `src/config.h`:
 
 ```cpp
-#define AP_SSID "CardReader-Setup"     // AP mode network name
-#define AP_PASSWORD "cardreader123"     // AP mode password
-#define WIFI_CONNECT_TIMEOUT 10000      // WiFi connection timeout (ms)
-#define LEARNING_MODE_TIMEOUT 30000     // Card learning timeout (ms)
-#define MAX_CARDS 10                    // Maximum stored cards
+// Web UI Authentication
+#define WEB_USERNAME "admin"
+#define WEB_PASSWORD "admin123"
+
+// Pin Configuration
+#define READER1_RX_PIN 16
+#define READER2_RX_PIN 17
+#define DOOR1_PIN 18
+#define DOOR2_PIN 19
+#define STATUS_LED_PIN 2
+
+// WiFi AP Mode
+#define AP_SSID "CardReader-Setup"
+#define AP_PASSWORD "cardreader123"
+#define WIFI_CONNECT_TIMEOUT 10000      // 10 seconds
+
+// Operating Parameters
+#define LEARNING_MODE_TIMEOUT 30000     // 30 seconds
+#define MAX_CARDS 10
+#define SERIAL_BAUD 115200
+#define RFID_BAUD 9600
 ```
+
+## Web UI Authentication
+
+The web panel is protected with HTTP Basic Authentication. Default credentials:
+- **Username:** `admin`
+- **Password:** `admin123`
+
+To change credentials, edit `WEB_USERNAME` and `WEB_PASSWORD` in `src/config.h` and rebuild.
 
 ## Operation Flow
 

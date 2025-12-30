@@ -3,27 +3,9 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include <rdm6300.h>
+#include <ArduinoOTA.h>
 #include "webui.h"
-
-// ============================================================================
-// CONFIGURABLE PIN DEFINITIONS
-// ============================================================================
-#define READER1_RX_PIN 16      // UART1 RX for Reader 1
-#define READER2_RX_PIN 17      // UART2 RX for Reader 2
-#define DOOR1_PIN 18           // Door 1 lock output (LOW = unlock)
-#define DOOR2_PIN 19           // Door 2 lock output (LOW = unlock)
-#define STATUS_LED_PIN 2       // Built-in LED for status indication
-
-// ============================================================================
-// CONFIGURABLE CONSTANTS
-// ============================================================================
-#define AP_SSID "CardReader-Setup"
-#define AP_PASSWORD "cardreader123"
-#define WIFI_CONNECT_TIMEOUT 10000  // 10 seconds
-#define LEARNING_MODE_TIMEOUT 30000 // 30 seconds
-#define MAX_CARDS 10
-#define SERIAL_BAUD 115200
-#define RFID_BAUD 9600
+#include "config.h"
 
 // ============================================================================
 // DATA STRUCTURES
@@ -61,6 +43,9 @@ bool learningMode = false;
 uint8_t learningReader = 0;  // 1 or 2
 unsigned long learningStart = 0;
 uint32_t pendingCardId = 0;
+
+// OTA state
+bool otaInProgress = false;
 
 // Hardware
 HardwareSerial reader1Serial(1);
@@ -275,11 +260,21 @@ void setupWiFi() {
 // ============================================================================
 // WEB SERVER HANDLERS
 // ============================================================================
+bool checkAuth() {
+  if (!server.authenticate(WEB_USERNAME, WEB_PASSWORD)) {
+    server.requestAuthentication();
+    return false;
+  }
+  return true;
+}
+
 void handleRoot() {
+  if (!checkAuth()) return;
   server.send(200, "text/html", WEBUI_HTML);
 }
 
 void handleApiStatus() {
+  if (!checkAuth()) return;
   String json = "{";
   json += "\"apMode\":" + String(isAPMode ? "true" : "false") + ",";
   json += "\"ssid\":\"" + (isAPMode ? String(AP_SSID) : storedSSID) + "\",";
@@ -296,6 +291,7 @@ void handleApiStatus() {
 }
 
 void handleApiConfig() {
+  if (!checkAuth()) return;
   if (server.method() == HTTP_GET) {
     String json = "{";
     json += "\"door1Time\":" + String(door1UnlockTime) + ",";
@@ -315,6 +311,7 @@ void handleApiConfig() {
 }
 
 void handleApiWifi() {
+  if (!checkAuth()) return;
   if (server.method() != HTTP_POST) {
     server.send(405, "application/json", "{\"error\":\"Method not allowed\"}");
     return;
@@ -336,6 +333,7 @@ void handleApiWifi() {
 }
 
 void handleApiCards() {
+  if (!checkAuth()) return;
   if (server.method() == HTTP_GET) {
     String json = "[";
     for (int i = 0; i < cardCount; i++) {
@@ -378,6 +376,7 @@ void handleApiCards() {
 }
 
 void handleApiLearnStart() {
+  if (!checkAuth()) return;
   String path = server.uri();
   uint8_t readerNum = 0;
 
@@ -399,6 +398,7 @@ void handleApiLearnStart() {
 }
 
 void handleApiLearnStatus() {
+  if (!checkAuth()) return;
   String json = "{";
   json += "\"active\":" + String(learningMode ? "true" : "false") + ",";
   json += "\"reader\":" + String(learningReader) + ",";
@@ -418,6 +418,7 @@ void handleApiLearnStatus() {
 }
 
 void handleApiLearnCancel() {
+  if (!checkAuth()) return;
   learningMode = false;
   learningReader = 0;
   pendingCardId = 0;
@@ -426,6 +427,7 @@ void handleApiLearnCancel() {
 }
 
 void handleApiTestDoor() {
+  if (!checkAuth()) return;
   String path = server.uri();
   uint8_t doorNum = 0;
 
@@ -512,12 +514,57 @@ void handleLearningTimeout() {
 }
 
 // ============================================================================
+// OTA (OVER-THE-AIR) UPDATE
+// ============================================================================
+void setupOTA() {
+  if (isAPMode) {
+    Serial.println("OTA disabled in AP mode");
+    return;
+  }
+
+  ArduinoOTA.setHostname(OTA_HOSTNAME);
+  ArduinoOTA.setPort(OTA_PORT);
+  ArduinoOTA.setPassword(OTA_PASSWORD);
+
+  ArduinoOTA.onStart([]() {
+    otaInProgress = true;
+    digitalWrite(STATUS_LED_PIN, HIGH);
+    Serial.println("OTA Start");
+  });
+
+  ArduinoOTA.onEnd([]() {
+    otaInProgress = false;
+    digitalWrite(STATUS_LED_PIN, LOW);
+    Serial.println("\nOTA Complete - Rebooting...");
+  });
+
+  ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
+    Serial.printf("OTA Progress: %u%%\r", (progress / (total / 100)));
+  });
+
+  ArduinoOTA.onError([](ota_error_t error) {
+    otaInProgress = false;
+    digitalWrite(STATUS_LED_PIN, LOW);
+    Serial.printf("OTA Error[%u]: ", error);
+    if (error == OTA_AUTH_ERROR) Serial.println("Auth Failed");
+    else if (error == OTA_BEGIN_ERROR) Serial.println("Begin Failed");
+    else if (error == OTA_CONNECT_ERROR) Serial.println("Connect Failed");
+    else if (error == OTA_RECEIVE_ERROR) Serial.println("Receive Failed");
+    else if (error == OTA_END_ERROR) Serial.println("End Failed");
+  });
+
+  ArduinoOTA.begin();
+  Serial.printf("OTA ready: %s.local:%d\n", OTA_HOSTNAME, OTA_PORT);
+}
+
+// ============================================================================
 // SETUP & LOOP
 // ============================================================================
 void setup() {
   Serial.begin(SERIAL_BAUD);
   delay(1000);
   Serial.println("\n\n=== Card Reader System ===");
+  Serial.printf("Firmware: %s\n", FIRMWARE_VERSION);
 
   // Initialize pins
   pinMode(STATUS_LED_PIN, OUTPUT);
@@ -537,11 +584,17 @@ void setup() {
   setupReaders();
   setupWiFi();
   setupWebServer();
+  setupOTA();
 
   Serial.println("System ready!");
 }
 
 void loop() {
+  // Handle OTA updates (only in Station mode)
+  if (!isAPMode) {
+    ArduinoOTA.handle();
+  }
+
   server.handleClient();
   handleReaders();
   handleDoorTimers();
