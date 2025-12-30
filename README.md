@@ -183,7 +183,7 @@ All settings in `src/config.h`:
 ### Operating Parameters
 ```cpp
 #define LEARNING_MODE_TIMEOUT 30000  // 30 seconds
-#define MAX_CARDS 10
+#define MAX_CARDS 100
 ```
 
 ## Storage
@@ -194,7 +194,7 @@ Uses ESP32 NVS (Non-Volatile Storage):
 |-----------|------|
 | `wifi` | SSID, password |
 | `doors` | Unlock durations |
-| `cards` | Card database (max 10) |
+| `cards` | Card database (max 100) |
 
 ## Troubleshooting
 
