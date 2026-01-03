@@ -1,3 +1,7 @@
+🌍 **Język:** [English](README.md) | [Español](README_ES.md) | [中文](README_ZH.md) | [Deutsch](README_DE.md) | [Français](README_FR.md) | [Português](README_PT.md) | [Polski](README_PL.md)
+
+---
+
 # System Kontroli Dostępu z Dwoma Czytnikami Kart RFID
 
 System kontroli dostępu oparty na ESP32 z dwoma czytnikami kart RFID do zarządzania dwojgiem drzwi. Posiada panel administracyjny przez przeglądarkę, konfigurację WiFi z trybem awaryjnym AP oraz aktualizacje firmware OTA.

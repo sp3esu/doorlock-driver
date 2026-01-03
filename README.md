@@ -1,3 +1,7 @@
+🌍 **Language:** [English](README.md) | [Español](README_ES.md) | [中文](README_ZH.md) | [Deutsch](README_DE.md) | [Français](README_FR.md) | [Português](README_PT.md) | [Polski](README_PL.md)
+
+---
+
 # Dual RFID Card Reader Access Control System
 
 ESP32-based access control system with dual RFID card readers for two-door management. Features web-based administration, WiFi configuration with AP fallback, and OTA firmware updates.
