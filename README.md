@@ -35,6 +35,24 @@ ESP32-based access control system with dual RFID card readers for two-door manag
 | GPIO19 | Door 2 Lock | LOW = unlock |
 | GPIO2 | Status LED | Built-in LED |
 
+### RDM6300 Module Pinout
+
+```
++---------------------------+
+|       RDM6300 Module      |
+|                           |
+|  P1          P2       P3  |
+| [TX RX]   [ANT1 ANT2] [+5V GND]
+|                           |
++---------------------------+
+
+P1: Communication    P2: Antenna    P3: Power
+  1 - TX               1 - ANT1       1 - VCC (+5V)
+  2 - RX (unused)      2 - ANT2       2 - GND
+```
+
+Note: Connect the included coil antenna to ANT1 and ANT2 (polarity doesn't matter).
+
 ### Wiring
 
 ```

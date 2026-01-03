@@ -35,6 +35,24 @@ Sistema de controle de acesso baseado em ESP32 com dois leitores de cartões RFI
 | GPIO19 | Fechadura Porta 2 | LOW = desbloqueada |
 | GPIO2 | LED de Status | LED integrado |
 
+### Pinagem do Módulo RDM6300
+
+```
++---------------------------+
+|       Módulo RDM6300      |
+|                           |
+|  P1          P2       P3  |
+| [TX RX]   [ANT1 ANT2] [+5V GND]
+|                           |
++---------------------------+
+
+P1: Comunicação      P2: Antena     P3: Alimentação
+  1 - TX               1 - ANT1       1 - VCC (+5V)
+  2 - RX (não usado)   2 - ANT2       2 - GND
+```
+
+Nota: Conecte a antena de bobina incluída ao ANT1 e ANT2 (a polaridade não importa).
+
 ### Diagrama de Fiação
 
 ```

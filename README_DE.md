@@ -35,6 +35,24 @@ ESP32-basiertes Zugangskontrollsystem mit zwei RFID-Kartenlesern für die Verwal
 | GPIO19 | Tür 2 Schloss | LOW = entsperrt |
 | GPIO2 | Status-LED | Eingebaute LED |
 
+### RDM6300 Modul-Pinbelegung
+
+```
++---------------------------+
+|       RDM6300 Modul       |
+|                           |
+|  P1          P2       P3  |
+| [TX RX]   [ANT1 ANT2] [+5V GND]
+|                           |
++---------------------------+
+
+P1: Kommunikation    P2: Antenne    P3: Stromversorgung
+  1 - TX               1 - ANT1       1 - VCC (+5V)
+  2 - RX (unbenutzt)   2 - ANT2       2 - GND
+```
+
+Hinweis: Schließen Sie die mitgelieferte Spulenantenne an ANT1 und ANT2 an (Polarität ist egal).
+
 ### Verkabelung
 
 ```

@@ -35,6 +35,24 @@ Système de contrôle d'accès basé sur ESP32 avec deux lecteurs de cartes RFID
 | GPIO19 | Serrure Porte 2 | LOW = déverrouillée |
 | GPIO2 | LED de Statut | LED intégrée |
 
+### Brochage du Module RDM6300
+
+```
++---------------------------+
+|       Module RDM6300      |
+|                           |
+|  P1          P2       P3  |
+| [TX RX]   [ANT1 ANT2] [+5V GND]
+|                           |
++---------------------------+
+
+P1: Communication    P2: Antenne    P3: Alimentation
+  1 - TX               1 - ANT1       1 - VCC (+5V)
+  2 - RX (non utilisé) 2 - ANT2       2 - GND
+```
+
+Note : Connectez l'antenne bobine fournie à ANT1 et ANT2 (la polarité n'a pas d'importance).
+
 ### Câblage
 
 ```

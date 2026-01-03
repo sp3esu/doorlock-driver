@@ -35,6 +35,24 @@ System kontroli dostępu oparty na ESP32 z dwoma czytnikami kart RFID do zarząd
 | GPIO19 | Zamek Drzwi 2 | LOW = odblokowany |
 | GPIO2 | Dioda LED statusu | Wbudowana dioda LED |
 
+### Pinout Modułu RDM6300
+
+```
++---------------------------+
+|       Moduł RDM6300       |
+|                           |
+|  P1          P2       P3  |
+| [TX RX]   [ANT1 ANT2] [+5V GND]
+|                           |
++---------------------------+
+
+P1: Komunikacja      P2: Antena     P3: Zasilanie
+  1 - TX               1 - ANT1       1 - VCC (+5V)
+  2 - RX (nieużywany)  2 - ANT2       2 - GND
+```
+
+Uwaga: Podłącz dołączoną antenę cewkową do ANT1 i ANT2 (polaryzacja nie ma znaczenia).
+
 ### Schemat Połączeń
 
 ```
