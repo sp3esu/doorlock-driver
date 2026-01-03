@@ -12,8 +12,10 @@
 // ============================================================================
 #define READER1_RX_PIN 16      // UART1 RX for Reader 1
 #define READER2_RX_PIN 17      // UART2 RX for Reader 2
-#define DOOR1_PIN 18           // Door 1 lock output (LOW = unlock)
-#define DOOR2_PIN 19           // Door 2 lock output (LOW = unlock)
+#define DOOR1_PIN 18           // Door 1 lock output
+#define DOOR2_PIN 19           // Door 2 lock output
+#define DOOR1_OPEN LOW         // State to unlock door 1
+#define DOOR2_OPEN LOW         // State to unlock door 2
 #define STATUS_LED_PIN 2       // Built-in LED for status indication
 
 // ============================================================================
@@ -37,6 +39,21 @@
 #define OTA_HOSTNAME "cardreader"           // mDNS hostname (cardreader.local)
 #define OTA_PASSWORD "ota_secret_123"       // OTA authentication password
 #define OTA_PORT 3232                       // Default ESP32 OTA port
-#define FIRMWARE_VERSION "1.1.0"            // Display in serial output
+#define FIRMWARE_VERSION "1.2.0"            // Display in serial output
+
+// ============================================================================
+// NTP TIME SETTINGS
+// ============================================================================
+#define NTP_SERVER "pool.ntp.org"
+#define NTP_GMT_OFFSET 3600              // UTC+1 (Poland standard time CET)
+#define NTP_DAYLIGHT_OFFSET 3600         // +1h for daylight saving (CEST)
+
+// ============================================================================
+// ACCESS LOGGING SETTINGS
+// ============================================================================
+#define LOG_FILE_PATH "/access.log"
+#define LOG_MAX_SIZE 65536               // 64KB max log file size
+#define LOG_BUFFER_COUNT 10              // Flush buffer after N entries
+#define LOG_FLUSH_INTERVAL 60000         // Force flush every 60 seconds (ms)
 
 #endif

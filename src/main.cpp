@@ -4,8 +4,15 @@
 #include <Preferences.h>
 #include <rdm6300.h>
 #include <ArduinoOTA.h>
+#include <LittleFS.h>
+#include <time.h>
+#include <vector>
 #include "webui.h"
 #include "config.h"
+
+// Derived door lock states (opposite of open)
+#define DOOR1_CLOSE (!DOOR1_OPEN)
+#define DOOR2_CLOSE (!DOOR2_OPEN)
 
 // ============================================================================
 // DATA STRUCTURES
@@ -46,6 +53,13 @@ uint32_t pendingCardId = 0;
 
 // OTA state
 bool otaInProgress = false;
+
+// NTP and Logging
+bool ntpSynced = false;
+unsigned long lastNtpSync = 0;
+String logBuffer = "";
+uint8_t logBufferCount = 0;
+unsigned long lastLogFlush = 0;
 
 // Hardware
 HardwareSerial reader1Serial(1);
@@ -172,12 +186,12 @@ bool hasAccess(uint32_t tagId, uint8_t door) {
 // ============================================================================
 void unlockDoor(uint8_t door) {
   if (door == 1) {
-    digitalWrite(DOOR1_PIN, LOW);
+    digitalWrite(DOOR1_PIN, DOOR1_OPEN);
     door1Unlocked = true;
     door1UnlockStart = millis();
     Serial.println("Door 1 UNLOCKED");
   } else if (door == 2) {
-    digitalWrite(DOOR2_PIN, LOW);
+    digitalWrite(DOOR2_PIN, DOOR2_OPEN);
     door2Unlocked = true;
     door2UnlockStart = millis();
     Serial.println("Door 2 UNLOCKED");
@@ -186,11 +200,11 @@ void unlockDoor(uint8_t door) {
 
 void lockDoor(uint8_t door) {
   if (door == 1) {
-    digitalWrite(DOOR1_PIN, HIGH);
+    digitalWrite(DOOR1_PIN, DOOR1_CLOSE);
     door1Unlocked = false;
     Serial.println("Door 1 LOCKED");
   } else if (door == 2) {
-    digitalWrite(DOOR2_PIN, HIGH);
+    digitalWrite(DOOR2_PIN, DOOR2_CLOSE);
     door2Unlocked = false;
     Serial.println("Door 2 LOCKED");
   }
@@ -205,6 +219,107 @@ void handleDoorTimers() {
 
   if (door2Unlocked && (now - door2UnlockStart >= door2UnlockTime * 1000UL)) {
     lockDoor(2);
+  }
+}
+
+// ============================================================================
+// NTP TIME SYNC
+// ============================================================================
+void setupNTP() {
+  if (isAPMode) {
+    Serial.println("NTP disabled in AP mode");
+    return;
+  }
+
+  configTime(NTP_GMT_OFFSET, NTP_DAYLIGHT_OFFSET, NTP_SERVER);
+
+  struct tm timeinfo;
+  int retries = 0;
+  while (!getLocalTime(&timeinfo) && retries < 20) {
+    delay(500);
+    retries++;
+  }
+
+  if (retries < 20) {
+    ntpSynced = true;
+    lastNtpSync = millis();
+    char buffer[20];
+    strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &timeinfo);
+    Serial.printf("NTP time synchronized: %s\n", buffer);
+  } else {
+    Serial.println("NTP sync failed - using boot-relative time");
+  }
+}
+
+String getTimestamp() {
+  if (ntpSynced) {
+    struct tm timeinfo;
+    if (getLocalTime(&timeinfo)) {
+      char buffer[20];
+      strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &timeinfo);
+      return String(buffer);
+    }
+  }
+  unsigned long seconds = millis() / 1000;
+  return "BOOT+" + String(seconds);
+}
+
+// ============================================================================
+// ACCESS LOGGING
+// ============================================================================
+void checkLogRotation() {
+  File file = LittleFS.open(LOG_FILE_PATH, FILE_READ);
+  if (!file) return;
+
+  size_t fileSize = file.size();
+  file.close();
+
+  if (fileSize >= LOG_MAX_SIZE) {
+    if (LittleFS.exists("/access.log.1")) {
+      LittleFS.remove("/access.log.1");
+    }
+    LittleFS.rename(LOG_FILE_PATH, "/access.log.1");
+    Serial.println("Log file rotated");
+  }
+}
+
+void flushLogBuffer() {
+  if (logBuffer.length() == 0) return;
+
+  checkLogRotation();
+
+  File file = LittleFS.open(LOG_FILE_PATH, FILE_APPEND);
+  if (file) {
+    file.print(logBuffer);
+    file.close();
+    Serial.printf("Flushed %d log entries\n", logBufferCount);
+  } else {
+    Serial.println("Failed to write log file");
+  }
+
+  logBuffer = "";
+  logBufferCount = 0;
+  lastLogFlush = millis();
+}
+
+void addLogEntry(uint32_t cardId, uint8_t door, bool granted) {
+  String timestamp = getTimestamp();
+  String entry = timestamp + "," +
+                 String(cardId) + "," +
+                 String(door) + "," +
+                 (granted ? "GRANTED" : "DENIED") + "\n";
+
+  logBuffer += entry;
+  logBufferCount++;
+
+  if (logBufferCount >= LOG_BUFFER_COUNT) {
+    flushLogBuffer();
+  }
+}
+
+void handleLogFlush() {
+  if (logBufferCount > 0 && millis() - lastLogFlush > LOG_FLUSH_INTERVAL) {
+    flushLogBuffer();
   }
 }
 
@@ -443,6 +558,122 @@ void handleApiTestDoor() {
   server.send(200, "application/json", "{\"success\":true}");
 }
 
+void handleApiLogs() {
+  if (!checkAuth()) return;
+
+  int limit = server.hasArg("limit") ?
+              constrain(server.arg("limit").toInt(), 1, 200) : 50;
+  String filterDoor = server.arg("door");
+  String filterGranted = server.arg("granted");
+
+  // Flush buffer first so we have latest entries
+  if (logBufferCount > 0) {
+    flushLogBuffer();
+  }
+
+  File file = LittleFS.open(LOG_FILE_PATH, FILE_READ);
+  if (!file) {
+    server.send(200, "application/json", "{\"entries\":[],\"count\":0}");
+    return;
+  }
+
+  // Read all lines into memory (simple approach for small files)
+  std::vector<String> lines;
+  while (file.available()) {
+    String line = file.readStringUntil('\n');
+    if (line.length() > 0) {
+      lines.push_back(line);
+    }
+  }
+  file.close();
+
+  // Build JSON response (newest first)
+  String json = "{\"entries\":[";
+  int count = 0;
+  bool first = true;
+
+  for (int i = lines.size() - 1; i >= 0 && count < limit; i--) {
+    String& line = lines[i];
+
+    // Parse CSV: timestamp,cardId,door,result
+    int comma1 = line.indexOf(',');
+    int comma2 = line.indexOf(',', comma1 + 1);
+    int comma3 = line.indexOf(',', comma2 + 1);
+
+    if (comma1 < 0 || comma2 < 0 || comma3 < 0) continue;
+
+    String ts = line.substring(0, comma1);
+    String cardId = line.substring(comma1 + 1, comma2);
+    String door = line.substring(comma2 + 1, comma3);
+    String result = line.substring(comma3 + 1);
+    result.trim();
+
+    // Apply filters
+    if (filterDoor.length() > 0 && door != filterDoor) continue;
+    if (filterGranted.length() > 0) {
+      bool grantedVal = (result == "GRANTED");
+      if ((filterGranted == "true") != grantedVal) continue;
+    }
+
+    if (!first) json += ",";
+    first = false;
+
+    json += "{\"timestamp\":\"" + ts + "\",";
+    json += "\"cardId\":" + cardId + ",";
+    json += "\"door\":" + door + ",";
+    json += "\"granted\":" + String(result == "GRANTED" ? "true" : "false") + "}";
+    count++;
+  }
+
+  json += "],\"count\":" + String(count) + "}";
+  server.send(200, "application/json", json);
+}
+
+void handleApiLogsClear() {
+  if (!checkAuth()) return;
+
+  if (LittleFS.exists(LOG_FILE_PATH)) {
+    LittleFS.remove(LOG_FILE_PATH);
+  }
+  if (LittleFS.exists("/access.log.1")) {
+    LittleFS.remove("/access.log.1");
+  }
+
+  logBuffer = "";
+  logBufferCount = 0;
+
+  Serial.println("Logs cleared");
+  server.send(200, "application/json", "{\"success\":true}");
+}
+
+void handleApiLogsStats() {
+  if (!checkAuth()) return;
+
+  size_t fileSize = 0;
+  int entryCount = 0;
+
+  File file = LittleFS.open(LOG_FILE_PATH, FILE_READ);
+  if (file) {
+    fileSize = file.size();
+    while (file.available()) {
+      if (file.readStringUntil('\n').length() > 0) {
+        entryCount++;
+      }
+    }
+    file.close();
+  }
+
+  String json = "{";
+  json += "\"fileSize\":" + String(fileSize) + ",";
+  json += "\"maxSize\":" + String(LOG_MAX_SIZE) + ",";
+  json += "\"entryCount\":" + String(entryCount) + ",";
+  json += "\"ntpSynced\":" + String(ntpSynced ? "true" : "false") + ",";
+  json += "\"bufferedEntries\":" + String(logBufferCount);
+  json += "}";
+
+  server.send(200, "application/json", json);
+}
+
 void setupWebServer() {
   server.on("/", HTTP_GET, handleRoot);
   server.on("/api/status", HTTP_GET, handleApiStatus);
@@ -455,6 +686,9 @@ void setupWebServer() {
   server.on("/api/learn/cancel", HTTP_POST, handleApiLearnCancel);
   server.on("/api/test/door1", HTTP_POST, handleApiTestDoor);
   server.on("/api/test/door2", HTTP_POST, handleApiTestDoor);
+  server.on("/api/logs", HTTP_GET, handleApiLogs);
+  server.on("/api/logs/clear", HTTP_POST, handleApiLogsClear);
+  server.on("/api/logs/stats", HTTP_GET, handleApiLogsStats);
 
   server.begin();
   Serial.println("Web server started");
@@ -483,12 +717,17 @@ void processCard(uint32_t tagId, uint8_t readerNum) {
   }
 
   // Normal access check
-  if (hasAccess(tagId, readerNum)) {
+  bool granted = hasAccess(tagId, readerNum);
+
+  if (granted) {
     Serial.printf("Access GRANTED for card %lu on door %d\n", tagId, readerNum);
     unlockDoor(readerNum);
   } else {
     Serial.printf("Access DENIED for card %lu on door %d\n", tagId, readerNum);
   }
+
+  // Log the access attempt
+  addLogEntry(tagId, readerNum, granted);
 }
 
 void handleReaders() {
@@ -571,20 +810,30 @@ void setup() {
   pinMode(DOOR1_PIN, OUTPUT);
   pinMode(DOOR2_PIN, OUTPUT);
 
-  // Start with doors locked (HIGH = locked)
-  digitalWrite(DOOR1_PIN, HIGH);
-  digitalWrite(DOOR2_PIN, HIGH);
+  // Start with doors locked
+  digitalWrite(DOOR1_PIN, DOOR1_CLOSE);
+  digitalWrite(DOOR2_PIN, DOOR2_CLOSE);
   digitalWrite(STATUS_LED_PIN, LOW);
 
   // Load configuration
   loadDoorSettings();
   loadCards();
 
+  // Initialize filesystem for logging
+  if (!LittleFS.begin(true)) {
+    Serial.println("LittleFS mount failed");
+  } else {
+    Serial.println("LittleFS mounted");
+  }
+
   // Initialize hardware
   setupReaders();
   setupWiFi();
   setupWebServer();
   setupOTA();
+
+  // Initialize NTP (after WiFi)
+  setupNTP();
 
   Serial.println("System ready!");
 }
@@ -599,6 +848,7 @@ void loop() {
   handleReaders();
   handleDoorTimers();
   handleLearningTimeout();
+  handleLogFlush();
 
   // Small delay to prevent watchdog issues
   delay(10);

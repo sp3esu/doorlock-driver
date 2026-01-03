@@ -426,6 +426,35 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       justify-content: space-between;
       align-items: flex-start;
     }
+
+    .log-granted {
+      background-color: rgba(34, 197, 94, 0.1);
+    }
+
+    .log-denied {
+      background-color: rgba(239, 68, 68, 0.1);
+    }
+
+    .log-timestamp {
+      font-family: monospace;
+      font-size: 0.75rem;
+      color: var(--muted-foreground);
+    }
+
+    .log-card-id {
+      font-family: monospace;
+      font-weight: 600;
+    }
+
+    select.filter-select {
+      padding: 0.5rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 0.875rem;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -568,6 +597,55 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       <p class="text-sm text-muted mb-4" data-i18n="wifiWarning">Uwaga: Zapisanie ustawień WiFi spowoduje restart urządzenia.</p>
       <button class="btn btn-primary btn-block" onclick="saveWifi()" data-i18n="saveAndReboot">Zapisz i Uruchom Ponownie</button>
     </div>
+
+    <!-- Access Logs -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title" data-i18n="accessLogs">Dziennik Dostępu</span>
+        <span class="badge" id="logCount">0 <span data-i18n="entries">wpisów</span></span>
+      </div>
+
+      <div class="grid grid-2 mb-4">
+        <div class="stat-card">
+          <div class="stat-value" id="logEntryCount">0</div>
+          <div class="stat-label" data-i18n="totalEntries">Wszystkich Wpisów</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="logFileSize">0 KB</div>
+          <div class="stat-label" data-i18n="logFileSize">Rozmiar Pliku</div>
+        </div>
+      </div>
+
+      <div class="section-title" data-i18n="filters">Filtry</div>
+      <div class="grid grid-2 mb-4">
+        <div class="form-group" style="margin-bottom:0">
+          <label for="filterDoor" data-i18n="filterByDoor">Filtruj po drzwiach</label>
+          <select id="filterDoor" class="filter-select" style="width:100%">
+            <option value="" data-i18n="allDoors">Wszystkie drzwi</option>
+            <option value="1">Drzwi 1</option>
+            <option value="2">Drzwi 2</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="filterResult" data-i18n="filterByResult">Filtruj po wyniku</label>
+          <select id="filterResult" class="filter-select" style="width:100%">
+            <option value="" data-i18n="allResults">Wszystkie wyniki</option>
+            <option value="true" data-i18n="granted">Przyznany</option>
+            <option value="false" data-i18n="denied">Odmówiony</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flex gap-2 mb-4">
+        <button class="btn btn-secondary" onclick="loadLogs()" data-i18n="refresh">Odśwież</button>
+        <button class="btn btn-destructive" onclick="clearLogs()" data-i18n="clearLogs">Wyczyść Logi</button>
+      </div>
+
+      <div class="section-title" data-i18n="recentEntries">Ostatnie Wpisy</div>
+      <div id="logsTable">
+        <div class="empty-state" data-i18n="noLogsYet">Brak wpisów w dzienniku</div>
+      </div>
+    </div>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -634,7 +712,27 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         setupMode: "Tryb Konfiguracji - Połącz się, aby skonfigurować WiFi",
         connectedTo: "Połączono z",
         apMode: "Tryb AP",
-        station: "Połączony"
+        station: "Połączony",
+        accessLogs: "Dziennik Dostępu",
+        entries: "wpisów",
+        totalEntries: "Wszystkich Wpisów",
+        logFileSize: "Rozmiar Pliku",
+        filters: "Filtry",
+        filterByDoor: "Filtruj po drzwiach",
+        filterByResult: "Filtruj po wyniku",
+        allDoors: "Wszystkie drzwi",
+        allResults: "Wszystkie wyniki",
+        granted: "Przyznany",
+        denied: "Odmówiony",
+        refresh: "Odśwież",
+        clearLogs: "Wyczyść Logi",
+        recentEntries: "Ostatnie Wpisy",
+        noLogsYet: "Brak wpisów w dzienniku",
+        timestamp: "Data i czas",
+        result: "Wynik",
+        clearLogsConfirm: "Czy na pewno wyczyścić wszystkie logi?",
+        logsCleared: "Logi wyczyszczone",
+        failedToClearLogs: "Nie udało się wyczyścić logów"
       },
       en: {
         title: "Card Reader System",
@@ -695,7 +793,27 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         setupMode: "Setup Mode - Connect to configure WiFi",
         connectedTo: "Connected to",
         apMode: "AP Mode",
-        station: "Station"
+        station: "Station",
+        accessLogs: "Access Logs",
+        entries: "entries",
+        totalEntries: "Total Entries",
+        logFileSize: "Log File Size",
+        filters: "Filters",
+        filterByDoor: "Filter by door",
+        filterByResult: "Filter by result",
+        allDoors: "All doors",
+        allResults: "All results",
+        granted: "Granted",
+        denied: "Denied",
+        refresh: "Refresh",
+        clearLogs: "Clear Logs",
+        recentEntries: "Recent Entries",
+        noLogsYet: "No log entries yet",
+        timestamp: "Timestamp",
+        result: "Result",
+        clearLogsConfirm: "Are you sure you want to clear all logs?",
+        logsCleared: "Logs cleared",
+        failedToClearLogs: "Failed to clear logs"
       }
     };
 
@@ -964,11 +1082,85 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       }
     }
 
+    // Access Logs
+    async function loadLogStats() {
+      try {
+        const stats = await api('/api/logs/stats');
+        document.getElementById('logEntryCount').textContent = stats.entryCount;
+        document.getElementById('logFileSize').textContent = (stats.fileSize / 1024).toFixed(1) + ' KB';
+        document.getElementById('logCount').innerHTML = stats.entryCount + ' ' + t('entries');
+      } catch (e) {
+        console.error('Failed to load log stats:', e);
+      }
+    }
+
+    async function loadLogs() {
+      const filterDoor = document.getElementById('filterDoor').value;
+      const filterResult = document.getElementById('filterResult').value;
+
+      let url = '/api/logs?limit=50';
+      if (filterDoor) url += '&door=' + filterDoor;
+      if (filterResult) url += '&granted=' + filterResult;
+
+      try {
+        const data = await api(url);
+        const container = document.getElementById('logsTable');
+
+        if (data.entries.length === 0) {
+          container.innerHTML = '<div class="empty-state">' + t('noLogsYet') + '</div>';
+          return;
+        }
+
+        let html = '<table><thead><tr>';
+        html += '<th>' + t('timestamp') + '</th>';
+        html += '<th>' + t('cardId').replace(':', '') + '</th>';
+        html += '<th>' + t('door1').replace('1', '') + '</th>';
+        html += '<th>' + t('result') + '</th>';
+        html += '</tr></thead><tbody>';
+
+        for (const entry of data.entries) {
+          const rowClass = entry.granted ? 'log-granted' : 'log-denied';
+          html += '<tr class="' + rowClass + '">';
+          html += '<td class="log-timestamp">' + entry.timestamp + '</td>';
+          html += '<td class="log-card-id">' + entry.cardId + '</td>';
+          html += '<td>' + t('door' + entry.door) + '</td>';
+          html += '<td><span class="badge ' + (entry.granted ? 'success' : 'destructive') + '">';
+          html += entry.granted ? t('granted') : t('denied');
+          html += '</span></td>';
+          html += '</tr>';
+        }
+
+        html += '</tbody></table>';
+        container.innerHTML = html;
+      } catch (e) {
+        console.error('Failed to load logs:', e);
+      }
+    }
+
+    async function clearLogs() {
+      if (!confirm(t('clearLogsConfirm'))) return;
+
+      try {
+        await api('/api/logs/clear', 'POST');
+        showToast(t('logsCleared'));
+        loadLogs();
+        loadLogStats();
+      } catch (e) {
+        showToast(t('failedToClearLogs'), true);
+      }
+    }
+
+    // Filter change handlers
+    document.getElementById('filterDoor').addEventListener('change', loadLogs);
+    document.getElementById('filterResult').addEventListener('change', loadLogs);
+
     // Initial load - set language selector and apply translations
     document.getElementById('langSelect').value = currentLang;
     applyTranslations();
     loadStatus();
     loadCards();
+    loadLogStats();
+    loadLogs();
 
     // Refresh status every 5 seconds
     setInterval(loadStatus, 5000);
