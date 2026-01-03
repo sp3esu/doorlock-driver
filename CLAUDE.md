@@ -54,7 +54,7 @@ ESP32          RDM6300 Reader 1       ESP32          RDM6300 Reader 2
 ------         ----------------       ------         ----------------
 GPIO16 ------> TX                     GPIO17 ------> TX
 GND ---------> GND                    GND ---------> GND
-3.3V --------> VCC                    3.3V --------> VCC
+VIN(5V) ----> VCC                     VIN(5V) ----> VCC
 
 ESP32          Door Lock 1            ESP32          Door Lock 2
 ------         -----------            ------         -----------
@@ -211,7 +211,7 @@ To change credentials, edit `WEB_USERNAME` and `WEB_PASSWORD` in `src/config.h` 
 | Issue | Solution |
 |-------|----------|
 | Can't connect to AP | Ensure `CardReader-Setup` network visible, password is `cardreader123` |
-| Card not detected | Check RDM6300 wiring (TX→GPIO16/17), verify 3.3V power |
+| Card not detected | Check RDM6300 wiring (TX→GPIO16/17), verify 5V power |
 | Door doesn't unlock | Check relay wiring, verify card has access in web panel |
 | WiFi won't connect | Verify credentials, check 2.4GHz network (ESP32 doesn't support 5GHz) |
 | Web panel won't load | Check IP address in serial monitor, ensure same network |
