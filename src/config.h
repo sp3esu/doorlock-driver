@@ -62,5 +62,16 @@
 #define LOG_MAX_SIZE 65536               // 64KB max log file size
 #define LOG_BUFFER_COUNT 10              // Flush buffer after N entries
 #define LOG_FLUSH_INTERVAL 60000         // Force flush every 60 seconds (ms)
+#define LOG_QUEUE_SIZE 20                // Number of log entries in queue
+
+// ============================================================================
+// FREERTOS TASK SETTINGS
+// ============================================================================
+#define RFID_TASK_STACK_SIZE 4096        // Stack size for RFID task (Core 1)
+#define WIFI_TASK_STACK_SIZE 8192        // Stack size for WiFi/Web task (Core 0)
+#define LOG_TASK_STACK_SIZE 4096         // Stack size for log flush task (Core 0)
+#define RFID_TASK_PRIORITY 2             // Higher priority for time-critical RFID
+#define WIFI_TASK_PRIORITY 1             // Normal priority for web server
+#define LOG_TASK_PRIORITY 0              // Lowest priority for background logging
 
 #endif

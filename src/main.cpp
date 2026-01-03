@@ -20,6 +20,30 @@ struct CardEntry {
   char name[8];        // 7 chars + null terminator
 };
 
+// Log entry for queue-based non-blocking logging
+struct LogEntry {
+  char timestamp[20];
+  uint32_t cardId;
+  char cardName[8];
+  uint8_t door;
+  bool granted;
+};
+
+// ============================================================================
+// FREERTOS SYNCHRONIZATION
+// ============================================================================
+SemaphoreHandle_t cardsMutex = NULL;      // Protects cards[], cardCount
+SemaphoreHandle_t doorStateMutex = NULL;  // Protects door unlock states
+SemaphoreHandle_t learningMutex = NULL;   // Protects learning mode variables
+
+// Task handles
+TaskHandle_t rfidTaskHandle = NULL;
+TaskHandle_t wifiTaskHandle = NULL;
+TaskHandle_t logFlushTaskHandle = NULL;
+
+// Log queue for non-blocking logging
+QueueHandle_t logQueue = NULL;
+
 // ============================================================================
 // GLOBAL STATE
 // ============================================================================
@@ -66,9 +90,7 @@ bool otaInProgress = false;
 // NTP and Logging
 bool ntpSynced = false;
 unsigned long lastNtpSync = 0;
-String logBuffer = "";
-uint8_t logBufferCount = 0;
-unsigned long lastLogFlush = 0;
+// Note: Log buffering now uses FreeRTOS queue (logQueue) for non-blocking operation
 
 // Hardware
 HardwareSerial reader1Serial(1);
@@ -292,6 +314,10 @@ void lockDoor(uint8_t door) {
 }
 
 void handleDoorTimers() {
+  if (xSemaphoreTake(doorStateMutex, pdMS_TO_TICKS(10)) != pdTRUE) {
+    return;  // Skip this cycle if mutex not available
+  }
+
   unsigned long now = millis();
 
   if (door1Unlocked && (now - door1UnlockStart >= door1UnlockTime * 1000UL)) {
@@ -301,6 +327,8 @@ void handleDoorTimers() {
   if (door2Unlocked && (now - door2UnlockStart >= door2UnlockTime * 1000UL)) {
     lockDoor(2);
   }
+
+  xSemaphoreGive(doorStateMutex);
 }
 
 // ============================================================================
@@ -346,7 +374,7 @@ String getTimestamp() {
 }
 
 // ============================================================================
-// ACCESS LOGGING
+// ACCESS LOGGING (Queue-based non-blocking)
 // ============================================================================
 void checkLogRotation() {
   File file = LittleFS.open(LOG_FILE_PATH, FILE_READ);
@@ -364,53 +392,79 @@ void checkLogRotation() {
   }
 }
 
-void flushLogBuffer() {
-  if (logBuffer.length() == 0) return;
-
-  checkLogRotation();
-
-  File file = LittleFS.open(LOG_FILE_PATH, FILE_APPEND);
-  if (file) {
-    file.print(logBuffer);
-    file.close();
-    Serial.printf("Flushed %d log entries\n", logBufferCount);
-  } else {
-    Serial.println("Failed to write log file");
-  }
-
-  logBuffer = "";
-  logBufferCount = 0;
-  lastLogFlush = millis();
-}
-
+// Non-blocking log entry - called from RFID task
 void addLogEntry(uint32_t cardId, uint8_t door, bool granted) {
-  String timestamp = getTimestamp();
+  if (logQueue == NULL) return;
 
-  // Look up card name
-  String cardName = "";
-  int idx = findCard(cardId);
-  if (idx >= 0) {
-    cardName = String(cards[idx].name);
+  LogEntry entry;
+
+  // Get timestamp (fast operation)
+  String ts = getTimestamp();
+  strncpy(entry.timestamp, ts.c_str(), sizeof(entry.timestamp) - 1);
+  entry.timestamp[sizeof(entry.timestamp) - 1] = '\0';
+
+  entry.cardId = cardId;
+  entry.door = door;
+  entry.granted = granted;
+
+  // Look up card name with mutex protection (short timeout)
+  entry.cardName[0] = '\0';
+  if (xSemaphoreTake(cardsMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    int idx = findCard(cardId);
+    if (idx >= 0) {
+      strncpy(entry.cardName, cards[idx].name, sizeof(entry.cardName) - 1);
+      entry.cardName[sizeof(entry.cardName) - 1] = '\0';
+    }
+    xSemaphoreGive(cardsMutex);
   }
 
-  String entry = timestamp + "," +
-                 String(cardId) + "," +
-                 cardName + "," +
-                 String(door) + "," +
-                 (granted ? "GRANTED" : "DENIED") + "\n";
-
-  logBuffer += entry;
-  logBufferCount++;
-
-  if (logBufferCount >= LOG_BUFFER_COUNT) {
-    flushLogBuffer();
+  // Non-blocking queue send (drop if queue full - better than blocking RFID)
+  if (xQueueSend(logQueue, &entry, 0) != pdTRUE) {
+    Serial.println("Log queue full - entry dropped");
   }
 }
 
-void handleLogFlush() {
-  if (logBufferCount > 0 && millis() - lastLogFlush > LOG_FLUSH_INTERVAL) {
-    flushLogBuffer();
+// Flush all pending log entries from queue to file (called by log flush task)
+void flushLogQueue() {
+  if (logQueue == NULL) return;
+
+  LogEntry entry;
+  String buffer = "";
+  int count = 0;
+
+  // Drain queue entries
+  while (xQueueReceive(logQueue, &entry, 0) == pdTRUE) {
+    buffer += String(entry.timestamp) + "," +
+              String(entry.cardId) + "," +
+              String(entry.cardName) + "," +
+              String(entry.door) + "," +
+              (entry.granted ? "GRANTED" : "DENIED") + "\n";
+    count++;
+
+    // Flush in batches to avoid memory issues
+    if (count >= LOG_BUFFER_COUNT) {
+      break;
+    }
   }
+
+  if (count > 0) {
+    checkLogRotation();
+
+    File file = LittleFS.open(LOG_FILE_PATH, FILE_APPEND);
+    if (file) {
+      file.print(buffer);
+      file.close();
+      Serial.printf("Flushed %d log entries\n", count);
+    } else {
+      Serial.println("Failed to write log file");
+    }
+  }
+}
+
+// Get count of pending log entries (for API)
+int getPendingLogCount() {
+  if (logQueue == NULL) return 0;
+  return uxQueueMessagesWaiting(logQueue);
 }
 
 // ============================================================================
@@ -565,6 +619,13 @@ void handleApiWifi() {
 
 void handleApiCards() {
   if (!checkAuth()) return;
+
+  // Acquire mutex for card operations
+  if (xSemaphoreTake(cardsMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+    server.send(503, "application/json", "{\"error\":\"System busy\"}");
+    return;
+  }
+
   if (server.method() == HTTP_GET) {
     String json = "[";
     for (int i = 0; i < cardCount; i++) {
@@ -578,6 +639,7 @@ void handleApiCards() {
       json += "}";
     }
     json += "]";
+    xSemaphoreGive(cardsMutex);
     server.send(200, "application/json", json);
   }
   else if (server.method() == HTTP_POST) {
@@ -588,11 +650,15 @@ void handleApiCards() {
     uint8_t access = (door1 ? 1 : 0) | (door2 ? 2 : 0);
 
     if (tagId == 0) {
+      xSemaphoreGive(cardsMutex);
       server.send(400, "application/json", "{\"error\":\"Invalid card ID\"}");
       return;
     }
 
-    if (addCard(tagId, access, name.c_str())) {
+    bool success = addCard(tagId, access, name.c_str());
+    xSemaphoreGive(cardsMutex);
+
+    if (success) {
       server.send(200, "application/json", "{\"success\":true}");
     } else {
       server.send(400, "application/json", "{\"error\":\"Card limit reached\"}");
@@ -600,11 +666,16 @@ void handleApiCards() {
   }
   else if (server.method() == HTTP_DELETE) {
     uint32_t tagId = strtoul(server.arg("id").c_str(), NULL, 10);
-    if (removeCard(tagId)) {
+    bool success = removeCard(tagId);
+    xSemaphoreGive(cardsMutex);
+
+    if (success) {
       server.send(200, "application/json", "{\"success\":true}");
     } else {
       server.send(404, "application/json", "{\"error\":\"Card not found\"}");
     }
+  } else {
+    xSemaphoreGive(cardsMutex);
   }
 }
 
@@ -621,10 +692,17 @@ void handleApiLearnStart() {
     return;
   }
 
+  if (xSemaphoreTake(learningMutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+    server.send(503, "application/json", "{\"error\":\"System busy\"}");
+    return;
+  }
+
   learningMode = true;
   learningReader = readerNum;
   learningStart = millis();
   pendingCardId = 0;
+
+  xSemaphoreGive(learningMutex);
 
   Serial.printf("Learning mode started for reader %d\n", readerNum);
   server.send(200, "application/json", "{\"success\":true}");
@@ -632,6 +710,12 @@ void handleApiLearnStart() {
 
 void handleApiLearnStatus() {
   if (!checkAuth()) return;
+
+  if (xSemaphoreTake(learningMutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+    server.send(503, "application/json", "{\"error\":\"System busy\"}");
+    return;
+  }
+
   String json = "{";
   json += "\"active\":" + String(learningMode ? "true" : "false") + ",";
   json += "\"reader\":" + String(learningReader) + ",";
@@ -647,14 +731,25 @@ void handleApiLearnStatus() {
   }
 
   json += "}";
+
+  xSemaphoreGive(learningMutex);
   server.send(200, "application/json", json);
 }
 
 void handleApiLearnCancel() {
   if (!checkAuth()) return;
+
+  if (xSemaphoreTake(learningMutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+    server.send(503, "application/json", "{\"error\":\"System busy\"}");
+    return;
+  }
+
   learningMode = false;
   learningReader = 0;
   pendingCardId = 0;
+
+  xSemaphoreGive(learningMutex);
+
   Serial.println("Learning mode cancelled");
   server.send(200, "application/json", "{\"success\":true}");
 }
@@ -672,7 +767,14 @@ void handleApiTestDoor() {
     return;
   }
 
+  if (xSemaphoreTake(doorStateMutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+    server.send(503, "application/json", "{\"error\":\"System busy\"}");
+    return;
+  }
+
   unlockDoor(doorNum);
+  xSemaphoreGive(doorStateMutex);
+
   server.send(200, "application/json", "{\"success\":true}");
 }
 
@@ -684,10 +786,8 @@ void handleApiLogs() {
   String filterDoor = server.arg("door");
   String filterGranted = server.arg("granted");
 
-  // Flush buffer first so we have latest entries
-  if (logBufferCount > 0) {
-    flushLogBuffer();
-  }
+  // Flush queue first so we have latest entries
+  flushLogQueue();
 
   File file = LittleFS.open(LOG_FILE_PATH, FILE_READ);
   if (!file) {
@@ -770,8 +870,13 @@ void handleApiLogsClear() {
     LittleFS.remove("/access.log.1");
   }
 
-  logBuffer = "";
-  logBufferCount = 0;
+  // Clear any pending queue entries
+  if (logQueue != NULL) {
+    LogEntry entry;
+    while (xQueueReceive(logQueue, &entry, 0) == pdTRUE) {
+      // Discard entries
+    }
+  }
 
   Serial.println("Logs cleared");
   server.send(200, "application/json", "{\"success\":true}");
@@ -799,7 +904,7 @@ void handleApiLogsStats() {
   json += "\"maxSize\":" + String(LOG_MAX_SIZE) + ",";
   json += "\"entryCount\":" + String(entryCount) + ",";
   json += "\"ntpSynced\":" + String(ntpSynced ? "true" : "false") + ",";
-  json += "\"bufferedEntries\":" + String(logBufferCount);
+  json += "\"bufferedEntries\":" + String(getPendingLogCount());
   json += "}";
 
   server.send(200, "application/json", json);
@@ -839,25 +944,39 @@ void setupReaders() {
 void processCard(uint32_t tagId, uint8_t readerNum) {
   Serial.printf("Card %lu detected on reader %d\n", tagId, readerNum);
 
-  // Check if in learning mode
-  if (learningMode && learningReader == readerNum) {
-    pendingCardId = tagId;
-    learningMode = false;
-    Serial.printf("Card %lu captured in learning mode\n", tagId);
-    return;
+  // Check if in learning mode (with mutex protection)
+  bool inLearning = false;
+  if (xSemaphoreTake(learningMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (learningMode && learningReader == readerNum) {
+      pendingCardId = tagId;
+      learningMode = false;
+      inLearning = true;
+      Serial.printf("Card %lu captured in learning mode\n", tagId);
+    }
+    xSemaphoreGive(learningMutex);
   }
 
-  // Normal access check
-  bool granted = hasAccess(tagId, readerNum);
+  if (inLearning) return;
+
+  // Normal access check (with mutex protection)
+  bool granted = false;
+  if (xSemaphoreTake(cardsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    granted = hasAccess(tagId, readerNum);
+    xSemaphoreGive(cardsMutex);
+  }
 
   if (granted) {
     Serial.printf("Access GRANTED for card %lu on door %d\n", tagId, readerNum);
-    unlockDoor(readerNum);
+    // Unlock door (with mutex protection)
+    if (xSemaphoreTake(doorStateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      unlockDoor(readerNum);
+      xSemaphoreGive(doorStateMutex);
+    }
   } else {
     Serial.printf("Access DENIED for card %lu on door %d\n", tagId, readerNum);
   }
 
-  // Log the access attempt
+  // Log the access attempt (non-blocking queue operation)
   addLogEntry(tagId, readerNum, granted);
 }
 
@@ -876,11 +995,17 @@ void handleReaders() {
 }
 
 void handleLearningTimeout() {
+  if (xSemaphoreTake(learningMutex, pdMS_TO_TICKS(10)) != pdTRUE) {
+    return;  // Skip this cycle if mutex not available
+  }
+
   if (learningMode && (millis() - learningStart > LEARNING_MODE_TIMEOUT)) {
     learningMode = false;
     learningReader = 0;
     Serial.println("Learning mode timeout");
   }
+
+  xSemaphoreGive(learningMutex);
 }
 
 // ============================================================================
@@ -928,6 +1053,71 @@ void setupOTA() {
 }
 
 // ============================================================================
+// FREERTOS TASKS
+// ============================================================================
+
+// RFID Task - runs on Core 1 (high priority for time-critical card reading)
+void rfidTask(void* parameter) {
+  Serial.println("RFID task started on Core 1");
+
+  for (;;) {
+    // Handle card readers
+    handleReaders();
+
+    // Handle door auto-lock timers
+    handleDoorTimers();
+
+    // Handle learning mode timeout
+    handleLearningTimeout();
+
+    // Yield to other tasks
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
+
+// WiFi Task - runs on Core 0 (handles web server and OTA)
+void wifiTask(void* parameter) {
+  Serial.println("WiFi task started on Core 0");
+
+  for (;;) {
+    // Handle web server requests
+    server.handleClient();
+
+    // Handle OTA updates (only in Station mode)
+    if (!isAPMode) {
+      ArduinoOTA.handle();
+    }
+
+    // Faster response for web requests
+    vTaskDelay(pdMS_TO_TICKS(1));
+  }
+}
+
+// Log Flush Task - runs on Core 0 (low priority background operation)
+void logFlushTask(void* parameter) {
+  Serial.println("Log flush task started on Core 0");
+
+  TickType_t lastFlush = xTaskGetTickCount();
+
+  for (;;) {
+    // Wait for flush interval or until queue has entries
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    // Check if it's time to flush
+    TickType_t now = xTaskGetTickCount();
+    int pendingCount = getPendingLogCount();
+
+    bool shouldFlush = (pendingCount >= LOG_BUFFER_COUNT) ||
+                       (pendingCount > 0 && (now - lastFlush) >= pdMS_TO_TICKS(LOG_FLUSH_INTERVAL));
+
+    if (shouldFlush) {
+      flushLogQueue();
+      lastFlush = now;
+    }
+  }
+}
+
+// ============================================================================
 // SETUP & LOOP
 // ============================================================================
 void setup() {
@@ -966,21 +1156,74 @@ void setup() {
   // Initialize NTP (after WiFi)
   setupNTP();
 
-  Serial.println("System ready!");
+  // Create FreeRTOS synchronization primitives
+  cardsMutex = xSemaphoreCreateMutex();
+  doorStateMutex = xSemaphoreCreateMutex();
+  learningMutex = xSemaphoreCreateMutex();
+
+  if (cardsMutex == NULL || doorStateMutex == NULL || learningMutex == NULL) {
+    Serial.println("ERROR: Failed to create mutexes!");
+  }
+
+  // Create log queue
+  logQueue = xQueueCreate(LOG_QUEUE_SIZE, sizeof(LogEntry));
+  if (logQueue == NULL) {
+    Serial.println("ERROR: Failed to create log queue!");
+  }
+
+  // Create FreeRTOS tasks pinned to specific cores
+  // Core 0: WiFi/Web (priority 1) + Log flush (priority 0)
+  // Core 1: RFID readers + Door control (priority 2)
+
+  BaseType_t result;
+
+  result = xTaskCreatePinnedToCore(
+    rfidTask,
+    "RFID",
+    RFID_TASK_STACK_SIZE,
+    NULL,
+    RFID_TASK_PRIORITY,
+    &rfidTaskHandle,
+    1  // Core 1
+  );
+  if (result != pdPASS) {
+    Serial.println("ERROR: Failed to create RFID task!");
+  }
+
+  result = xTaskCreatePinnedToCore(
+    wifiTask,
+    "WiFi",
+    WIFI_TASK_STACK_SIZE,
+    NULL,
+    WIFI_TASK_PRIORITY,
+    &wifiTaskHandle,
+    0  // Core 0
+  );
+  if (result != pdPASS) {
+    Serial.println("ERROR: Failed to create WiFi task!");
+  }
+
+  result = xTaskCreatePinnedToCore(
+    logFlushTask,
+    "LogFlush",
+    LOG_TASK_STACK_SIZE,
+    NULL,
+    LOG_TASK_PRIORITY,
+    &logFlushTaskHandle,
+    0  // Core 0
+  );
+  if (result != pdPASS) {
+    Serial.println("ERROR: Failed to create Log flush task!");
+  }
+
+  Serial.println("System ready! FreeRTOS tasks started.");
+  Serial.printf("  - RFID task on Core 1 (priority %d)\n", RFID_TASK_PRIORITY);
+  Serial.printf("  - WiFi task on Core 0 (priority %d)\n", WIFI_TASK_PRIORITY);
+  Serial.printf("  - Log flush task on Core 0 (priority %d)\n", LOG_TASK_PRIORITY);
 }
 
 void loop() {
-  // Handle OTA updates (only in Station mode)
-  if (!isAPMode) {
-    ArduinoOTA.handle();
-  }
-
-  server.handleClient();
-  handleReaders();
-  handleDoorTimers();
-  handleLearningTimeout();
-  handleLogFlush();
-
-  // Small delay to prevent watchdog issues
-  delay(10);
+  // All work is done in FreeRTOS tasks
+  // This loop runs on Core 1 but we don't need it
+  vTaskDelay(portMAX_DELAY);
 }

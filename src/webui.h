@@ -519,6 +519,52 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       font-weight: 600;
     }
 
+    .card.editing {
+      border-color: var(--warning);
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
+      background: #fffbeb;
+    }
+
+    .card.view-mode .door-settings-input,
+    .card.view-mode input[type="range"],
+    .card.view-mode .toggle,
+    .card.view-mode .form-group input,
+    .card.view-mode .toggle-wrapper {
+      opacity: 0.6;
+      pointer-events: none;
+    }
+
+    .card.view-mode .btn-secondary.btn-block {
+      opacity: 0.5;
+      pointer-events: none;
+    }
+
+    .card.view-mode input[type="range"]::-webkit-slider-thumb {
+      background: #999;
+    }
+
+    .card.view-mode .toggle-slider {
+      background-color: #d5d5d5;
+      border-color: #ccc;
+    }
+
+    .card.view-mode .toggle input:checked + .toggle-slider {
+      background-color: #999;
+      border-color: #888;
+    }
+
+    .loading-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.875rem;
+      color: var(--muted-foreground);
+    }
+
+    .flex-wrap {
+      flex-wrap: wrap;
+    }
+
     select.filter-select {
       padding: 0.5rem;
       border: 1px solid var(--border);
@@ -619,7 +665,7 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     </div>
 
     <!-- Door Status & Control -->
-    <div class="card">
+    <div class="card view-mode" id="doorControlCard">
       <div class="card-header">
         <span class="card-title" data-i18n="doorControl">Sterowanie Drzwiami</span>
       </div>
@@ -683,7 +729,11 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           <button class="btn btn-secondary btn-block btn-sm" onclick="testDoor(2)" data-i18n="testUnlock">Test Otwarcia</button>
         </div>
       </div>
-      <button class="btn btn-primary btn-block mt-4" onclick="saveConfig()" data-i18n="saveDoorSettings">Zapisz Ustawienia Drzwi</button>
+      <div class="flex gap-2 mt-4" id="doorSettingsButtons">
+        <button class="btn btn-secondary" id="editDoorBtn" onclick="enterEditMode()" data-i18n="edit">Edytuj</button>
+        <button class="btn btn-primary" id="saveDoorBtn" onclick="saveConfig()" style="display:none" data-i18n="saveDoorSettings">Zapisz Ustawienia</button>
+        <button class="btn btn-secondary" id="cancelDoorBtn" onclick="cancelEditMode()" style="display:none" data-i18n="cancel">Anuluj</button>
+      </div>
     </div>
 
     <!-- WiFi Configuration -->
@@ -741,9 +791,28 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         </div>
       </div>
 
-      <div class="flex gap-2 mb-4">
-        <button class="btn btn-secondary" onclick="loadLogs()" data-i18n="refresh">Odśwież</button>
-        <button class="btn btn-destructive" onclick="clearLogs()" data-i18n="clearLogs">Wyczyść Logi</button>
+      <div class="flex flex-between flex-center flex-wrap gap-2 mb-4">
+        <div class="flex gap-2 flex-center flex-wrap">
+          <label for="logLimit" class="text-sm" data-i18n="showEntries">Pokaż wpisów:</label>
+          <select id="logLimit" class="filter-select">
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="200">200</option>
+          </select>
+          <label class="checkbox-wrapper">
+            <input type="checkbox" id="logAutoRefresh">
+            <span class="text-sm" data-i18n="autoRefresh">Auto-odświeżanie (3s)</span>
+          </label>
+        </div>
+        <div class="flex gap-2">
+          <button class="btn btn-secondary btn-sm" onclick="loadLogs()" id="refreshLogsBtn" data-i18n="refresh">Odśwież</button>
+          <button class="btn btn-destructive btn-sm" onclick="clearLogs()" data-i18n="clearLogs">Wyczyść Logi</button>
+        </div>
+      </div>
+
+      <div id="logsLoading" class="loading-indicator mb-2" style="display:none">
+        <span class="spinner"></span>
+        <span data-i18n="loading">Ładowanie...</span>
       </div>
 
       <div class="section-title" data-i18n="recentEntries">Ostatnie Wpisy</div>
@@ -845,7 +914,12 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         result: "Wynik",
         clearLogsConfirm: "Czy na pewno wyczyścić wszystkie logi?",
         logsCleared: "Logi wyczyszczone",
-        failedToClearLogs: "Nie udało się wyczyścić logów"
+        failedToClearLogs: "Nie udało się wyczyścić logów",
+        edit: "Edytuj",
+        discardChanges: "Masz niezapisane zmiany. Odrzucić?",
+        showEntries: "Pokaż wpisów:",
+        autoRefresh: "Auto-odświeżanie (3s)",
+        loading: "Ładowanie..."
       },
       en: {
         title: "Card Reader System",
@@ -934,7 +1008,12 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         result: "Result",
         clearLogsConfirm: "Are you sure you want to clear all logs?",
         logsCleared: "Logs cleared",
-        failedToClearLogs: "Failed to clear logs"
+        failedToClearLogs: "Failed to clear logs",
+        edit: "Edit",
+        discardChanges: "You have unsaved changes. Discard?",
+        showEntries: "Show entries:",
+        autoRefresh: "Auto-refresh (3s)",
+        loading: "Loading..."
       }
     };
 
@@ -971,6 +1050,16 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     let door1OpenHigh = false;
     let door2OpenHigh = false;
 
+    // Door settings edit mode
+    let doorSettingsEditMode = false;
+    let doorSettingsDirty = false;
+    let originalDoorSettings = {};
+
+    // Log auto-refresh
+    let logAutoRefreshInterval = null;
+    let logAutoRefreshEnabled = false;
+    let logsLoading = false;
+
     // Update relay label display
     function updateRelayLabel(door, isHigh) {
       const label = document.getElementById('door' + door + 'RelayLabel');
@@ -980,6 +1069,64 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     // Validate door name input (only allowed characters)
     function validateDoorName(input) {
       input.value = input.value.replace(/[^A-Za-z0-9 _-]/g, '');
+    }
+
+    // Edit mode functions
+    function enterEditMode() {
+      doorSettingsEditMode = true;
+      doorSettingsDirty = false;
+
+      // Store original values
+      originalDoorSettings = {
+        door1Name: document.getElementById('door1Name').value,
+        door2Name: document.getElementById('door2Name').value,
+        door1Time: document.getElementById('door1Time').value,
+        door2Time: document.getElementById('door2Time').value,
+        door1OpenHigh: document.getElementById('door1OpenHigh').checked,
+        door2OpenHigh: document.getElementById('door2OpenHigh').checked
+      };
+
+      // Update UI
+      document.getElementById('editDoorBtn').style.display = 'none';
+      document.getElementById('saveDoorBtn').style.display = 'inline-flex';
+      document.getElementById('cancelDoorBtn').style.display = 'inline-flex';
+      document.getElementById('doorControlCard').classList.remove('view-mode');
+      document.getElementById('doorControlCard').classList.add('editing');
+    }
+
+    function cancelEditMode() {
+      if (doorSettingsDirty && !confirm(t('discardChanges'))) return;
+
+      // Restore original values
+      document.getElementById('door1Name').value = originalDoorSettings.door1Name;
+      document.getElementById('door2Name').value = originalDoorSettings.door2Name;
+      document.getElementById('door1Time').value = originalDoorSettings.door1Time;
+      document.getElementById('door1TimeVal').textContent = originalDoorSettings.door1Time;
+      document.getElementById('door2Time').value = originalDoorSettings.door2Time;
+      document.getElementById('door2TimeVal').textContent = originalDoorSettings.door2Time;
+      document.getElementById('door1OpenHigh').checked = originalDoorSettings.door1OpenHigh;
+      document.getElementById('door2OpenHigh').checked = originalDoorSettings.door2OpenHigh;
+      updateRelayLabel(1, originalDoorSettings.door1OpenHigh);
+      updateRelayLabel(2, originalDoorSettings.door2OpenHigh);
+
+      exitEditMode();
+    }
+
+    function exitEditMode() {
+      doorSettingsEditMode = false;
+      doorSettingsDirty = false;
+
+      document.getElementById('editDoorBtn').style.display = 'inline-flex';
+      document.getElementById('saveDoorBtn').style.display = 'none';
+      document.getElementById('cancelDoorBtn').style.display = 'none';
+      document.getElementById('doorControlCard').classList.remove('editing');
+      document.getElementById('doorControlCard').classList.add('view-mode');
+    }
+
+    function markDoorSettingsDirty() {
+      if (doorSettingsEditMode) {
+        doorSettingsDirty = true;
+      }
     }
 
     // Toast notification
@@ -1014,52 +1161,41 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         document.getElementById('maxCards').textContent = status.maxCards;
         document.getElementById('ipDisplay').textContent = status.ip;
 
-        // Door names (update global vars and UI, but only if not focused)
-        door1Name = status.door1Name || 'Door 1';
-        door2Name = status.door2Name || 'Door 2';
-        const door1NameInput = document.getElementById('door1Name');
-        const door2NameInput = document.getElementById('door2Name');
-        if (document.activeElement !== door1NameInput) {
-          door1NameInput.value = door1Name;
+        // Skip door settings updates if in edit mode
+        if (!doorSettingsEditMode) {
+          // Door names (update global vars and UI)
+          door1Name = status.door1Name || 'Door 1';
+          door2Name = status.door2Name || 'Door 2';
+          document.getElementById('door1Name').value = door1Name;
+          document.getElementById('door2Name').value = door2Name;
+          document.getElementById('door1NameDisplay').textContent = door1Name;
+          document.getElementById('door2NameDisplay').textContent = door2Name;
+
+          // Door times
+          document.getElementById('door1Time').value = status.door1Time;
+          document.getElementById('door1TimeVal').textContent = status.door1Time;
+          document.getElementById('door2Time').value = status.door2Time;
+          document.getElementById('door2TimeVal').textContent = status.door2Time;
+
+          // Door open states (relay type)
+          door1OpenHigh = status.door1OpenHigh || false;
+          door2OpenHigh = status.door2OpenHigh || false;
+          document.getElementById('door1OpenHigh').checked = door1OpenHigh;
+          document.getElementById('door2OpenHigh').checked = door2OpenHigh;
+          updateRelayLabel(1, door1OpenHigh);
+          updateRelayLabel(2, door2OpenHigh);
+        } else {
+          // Still update display names even in edit mode
+          document.getElementById('door1NameDisplay').textContent = door1Name;
+          document.getElementById('door2NameDisplay').textContent = door2Name;
         }
-        if (document.activeElement !== door2NameInput) {
-          door2NameInput.value = door2Name;
-        }
-        document.getElementById('door1NameDisplay').textContent = door1Name;
-        document.getElementById('door2NameDisplay').textContent = door2Name;
 
         // Update door filter options
         const filterDoor = document.getElementById('filterDoor');
         filterDoor.options[1].textContent = door1Name;
         filterDoor.options[2].textContent = door2Name;
 
-        // Door times (only update if not focused)
-        const door1TimeInput = document.getElementById('door1Time');
-        const door2TimeInput = document.getElementById('door2Time');
-        if (document.activeElement !== door1TimeInput) {
-          door1TimeInput.value = status.door1Time;
-          document.getElementById('door1TimeVal').textContent = status.door1Time;
-        }
-        if (document.activeElement !== door2TimeInput) {
-          door2TimeInput.value = status.door2Time;
-          document.getElementById('door2TimeVal').textContent = status.door2Time;
-        }
-
-        // Door open states (relay type)
-        door1OpenHigh = status.door1OpenHigh || false;
-        door2OpenHigh = status.door2OpenHigh || false;
-        const door1OpenHighInput = document.getElementById('door1OpenHigh');
-        const door2OpenHighInput = document.getElementById('door2OpenHigh');
-        if (document.activeElement !== door1OpenHighInput) {
-          door1OpenHighInput.checked = door1OpenHigh;
-          updateRelayLabel(1, door1OpenHigh);
-        }
-        if (document.activeElement !== door2OpenHighInput) {
-          door2OpenHighInput.checked = door2OpenHigh;
-          updateRelayLabel(2, door2OpenHigh);
-        }
-
-        // Door status
+        // Door status (always update - visual indicator only)
         updateDoorStatus(1, status.door1Unlocked);
         updateDoorStatus(2, status.door2Unlocked);
       } catch (e) {
@@ -1106,18 +1242,26 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     // Door time sliders
     document.getElementById('door1Time').addEventListener('input', function() {
       document.getElementById('door1TimeVal').textContent = this.value;
+      markDoorSettingsDirty();
     });
     document.getElementById('door2Time').addEventListener('input', function() {
       document.getElementById('door2TimeVal').textContent = this.value;
+      markDoorSettingsDirty();
     });
 
     // Relay type toggles
     document.getElementById('door1OpenHigh').addEventListener('change', function() {
       updateRelayLabel(1, this.checked);
+      markDoorSettingsDirty();
     });
     document.getElementById('door2OpenHigh').addEventListener('change', function() {
       updateRelayLabel(2, this.checked);
+      markDoorSettingsDirty();
     });
+
+    // Door name inputs dirty tracking
+    document.getElementById('door1Name').addEventListener('input', markDoorSettingsDirty);
+    document.getElementById('door2Name').addEventListener('input', markDoorSettingsDirty);
 
     // Save config
     async function saveConfig() {
@@ -1147,6 +1291,11 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         door2OpenHigh = document.getElementById('door2OpenHigh').checked;
         document.getElementById('door1NameDisplay').textContent = door1Name;
         document.getElementById('door2NameDisplay').textContent = door2Name;
+
+        // Exit edit mode on success
+        if (doorSettingsEditMode) {
+          exitEditMode();
+        }
 
         showToast(t('settingsSaved'));
         loadCards(); // Refresh card table with new door names
@@ -1320,12 +1469,20 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     }
 
     async function loadLogs() {
+      if (logsLoading) return;  // Prevent concurrent requests
+
       const filterDoor = document.getElementById('filterDoor').value;
       const filterResult = document.getElementById('filterResult').value;
+      const limit = document.getElementById('logLimit').value;
 
-      let url = '/api/logs?limit=50';
+      let url = '/api/logs?limit=' + limit;
       if (filterDoor) url += '&door=' + filterDoor;
       if (filterResult) url += '&granted=' + filterResult;
+
+      // Show loading state
+      logsLoading = true;
+      document.getElementById('logsLoading').style.display = 'flex';
+      document.getElementById('refreshLogsBtn').disabled = true;
 
       try {
         const data = await api(url);
@@ -1362,6 +1519,34 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         container.innerHTML = html;
       } catch (e) {
         console.error('Failed to load logs:', e);
+      } finally {
+        logsLoading = false;
+        document.getElementById('logsLoading').style.display = 'none';
+        document.getElementById('refreshLogsBtn').disabled = false;
+      }
+    }
+
+    // Log auto-refresh functions
+    function startLogAutoRefresh() {
+      if (logAutoRefreshInterval) return;
+
+      logAutoRefreshEnabled = true;
+      loadLogs();  // Immediate first load
+      loadLogStats();
+
+      logAutoRefreshInterval = setInterval(function() {
+        if (!logsLoading) {
+          loadLogs();
+          loadLogStats();
+        }
+      }, 3000);
+    }
+
+    function stopLogAutoRefresh() {
+      logAutoRefreshEnabled = false;
+      if (logAutoRefreshInterval) {
+        clearInterval(logAutoRefreshInterval);
+        logAutoRefreshInterval = null;
       }
     }
 
@@ -1381,6 +1566,41 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     // Filter change handlers
     document.getElementById('filterDoor').addEventListener('change', loadLogs);
     document.getElementById('filterResult').addEventListener('change', loadLogs);
+
+    // Log limit dropdown handler
+    document.getElementById('logLimit').addEventListener('change', loadLogs);
+
+    // Log auto-refresh checkbox handler
+    document.getElementById('logAutoRefresh').addEventListener('change', function() {
+      if (this.checked) {
+        startLogAutoRefresh();
+      } else {
+        stopLogAutoRefresh();
+      }
+    });
+
+    // Pause auto-refresh when tab is hidden
+    document.addEventListener('visibilitychange', function() {
+      if (document.hidden && logAutoRefreshEnabled) {
+        clearInterval(logAutoRefreshInterval);
+        logAutoRefreshInterval = null;
+      } else if (!document.hidden && logAutoRefreshEnabled) {
+        logAutoRefreshInterval = setInterval(function() {
+          if (!logsLoading) {
+            loadLogs();
+            loadLogStats();
+          }
+        }, 3000);
+      }
+    });
+
+    // Warn about unsaved changes before leaving
+    window.addEventListener('beforeunload', function(e) {
+      if (doorSettingsEditMode && doorSettingsDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
 
     // Initial load - set language selector and apply translations
     document.getElementById('langSelect').value = currentLang;
