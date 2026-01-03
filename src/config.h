@@ -34,6 +34,13 @@
 #define RFID_BAUD 9600
 
 // ============================================================================
+// DOOR NAMING
+// ============================================================================
+#define MAX_DOOR_NAME_LENGTH 25      // Max chars for door name (24 + null)
+#define DEFAULT_DOOR1_NAME "Door 1"
+#define DEFAULT_DOOR2_NAME "Door 2"
+
+// ============================================================================
 // OTA (OVER-THE-AIR) UPDATE SETTINGS
 // ============================================================================
 #define OTA_HOSTNAME "cardreader"           // mDNS hostname (cardreader.local)

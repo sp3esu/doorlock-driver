@@ -507,11 +507,11 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           <div class="flex gap-2 mb-2">
             <label class="checkbox-wrapper">
               <input type="checkbox" id="pendingDoor1" checked>
-              <span data-i18n="door1">Drzwi 1</span>
+              <span id="pendingDoor1Label">Drzwi 1</span>
             </label>
             <label class="checkbox-wrapper">
               <input type="checkbox" id="pendingDoor2" checked>
-              <span data-i18n="door2">Drzwi 2</span>
+              <span id="pendingDoor2Label">Drzwi 2</span>
             </label>
           </div>
           <div class="flex gap-2">
@@ -555,9 +555,13 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           <div class="flex flex-between flex-center mb-2">
             <span class="door-status">
               <span class="status-dot" id="door1Dot"></span>
-              <span data-i18n="door1">Drzwi 1</span>
+              <span id="door1NameDisplay">Door 1</span>
             </span>
             <span class="badge" id="door1Status" data-i18n="locked">Zamknięte</span>
+          </div>
+          <div class="form-group mb-2">
+            <label for="door1Name" data-i18n="doorName">Nazwa drzwi</label>
+            <input type="text" id="door1Name" maxlength="24" data-i18n-placeholder="enterDoorName" placeholder="Wprowadź nazwę (max 24 znaki)" oninput="validateDoorName(this)">
           </div>
           <div class="flex flex-between flex-center gap-2 mb-4">
             <label class="text-sm text-muted" style="margin:0" data-i18n="unlockTime">Czas otwarcia:</label>
@@ -570,9 +574,13 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           <div class="flex flex-between flex-center mb-2">
             <span class="door-status">
               <span class="status-dot" id="door2Dot"></span>
-              <span data-i18n="door2">Drzwi 2</span>
+              <span id="door2NameDisplay">Door 2</span>
             </span>
             <span class="badge" id="door2Status" data-i18n="locked">Zamknięte</span>
+          </div>
+          <div class="form-group mb-2">
+            <label for="door2Name" data-i18n="doorName">Nazwa drzwi</label>
+            <input type="text" id="door2Name" maxlength="24" data-i18n-placeholder="enterDoorName" placeholder="Wprowadź nazwę (max 24 znaki)" oninput="validateDoorName(this)">
           </div>
           <div class="flex flex-between flex-center gap-2 mb-4">
             <label class="text-sm text-muted" style="margin:0" data-i18n="unlockTime">Czas otwarcia:</label>
@@ -666,6 +674,9 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         doorControl: "Sterowanie Drzwiami",
         door1: "Drzwi 1",
         door2: "Drzwi 2",
+        doorName: "Nazwa drzwi",
+        enterDoorName: "Wprowadź nazwę (max 24 znaki)",
+        invalidDoorName: "Nieprawidłowa nazwa (tylko litery, cyfry, spacje, _ -)",
         locked: "Zamknięte",
         unlocked: "Otwarte",
         unlockTime: "Czas otwarcia:",
@@ -749,6 +760,9 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         doorControl: "Door Control",
         door1: "Door 1",
         door2: "Door 2",
+        doorName: "Door Name",
+        enterDoorName: "Enter name (max 24 chars)",
+        invalidDoorName: "Invalid name (only letters, numbers, spaces, _ -)",
         locked: "Locked",
         unlocked: "Unlocked",
         unlockTime: "Unlock time:",
@@ -850,6 +864,13 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
 
     let pollingInterval = null;
     let currentPendingCard = 0;
+    let door1Name = 'Door 1';
+    let door2Name = 'Door 2';
+
+    // Validate door name input (only allowed characters)
+    function validateDoorName(input) {
+      input.value = input.value.replace(/[^A-Za-z0-9 _-]/g, '');
+    }
 
     // Toast notification
     function showToast(message, isError = false) {
@@ -883,11 +904,36 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         document.getElementById('maxCards').textContent = status.maxCards;
         document.getElementById('ipDisplay').textContent = status.ip;
 
-        // Door times
-        document.getElementById('door1Time').value = status.door1Time;
-        document.getElementById('door1TimeVal').textContent = status.door1Time;
-        document.getElementById('door2Time').value = status.door2Time;
-        document.getElementById('door2TimeVal').textContent = status.door2Time;
+        // Door names (update global vars and UI, but only if not focused)
+        door1Name = status.door1Name || 'Door 1';
+        door2Name = status.door2Name || 'Door 2';
+        const door1NameInput = document.getElementById('door1Name');
+        const door2NameInput = document.getElementById('door2Name');
+        if (document.activeElement !== door1NameInput) {
+          door1NameInput.value = door1Name;
+        }
+        if (document.activeElement !== door2NameInput) {
+          door2NameInput.value = door2Name;
+        }
+        document.getElementById('door1NameDisplay').textContent = door1Name;
+        document.getElementById('door2NameDisplay').textContent = door2Name;
+
+        // Update door filter options
+        const filterDoor = document.getElementById('filterDoor');
+        filterDoor.options[1].textContent = door1Name;
+        filterDoor.options[2].textContent = door2Name;
+
+        // Door times (only update if not focused)
+        const door1TimeInput = document.getElementById('door1Time');
+        const door2TimeInput = document.getElementById('door2Time');
+        if (document.activeElement !== door1TimeInput) {
+          door1TimeInput.value = status.door1Time;
+          document.getElementById('door1TimeVal').textContent = status.door1Time;
+        }
+        if (document.activeElement !== door2TimeInput) {
+          door2TimeInput.value = status.door2Time;
+          document.getElementById('door2TimeVal').textContent = status.door2Time;
+        }
 
         // Door status
         updateDoorStatus(1, status.door1Unlocked);
@@ -916,7 +962,7 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           return;
         }
 
-        let html = '<table><thead><tr><th>' + t('cardId').replace(':', '') + '</th><th>' + t('name') + '</th><th>' + t('door1') + '</th><th>' + t('door2') + '</th><th></th></tr></thead><tbody>';
+        let html = '<table><thead><tr><th>' + t('cardId').replace(':', '') + '</th><th>' + t('name') + '</th><th>' + door1Name + '</th><th>' + door2Name + '</th><th></th></tr></thead><tbody>';
         for (const card of cards) {
           html += '<tr>';
           html += '<td>' + card.id + '</td>';
@@ -943,12 +989,31 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
 
     // Save config
     async function saveConfig() {
+      const name1 = document.getElementById('door1Name').value.trim();
+      const name2 = document.getElementById('door2Name').value.trim();
+
+      // Validate door names (not empty after sanitization)
+      if (name1.length === 0 || name2.length === 0) {
+        showToast(t('invalidDoorName'), true);
+        return;
+      }
+
       try {
         await api('/api/config', 'POST', {
           door1Time: document.getElementById('door1Time').value,
-          door2Time: document.getElementById('door2Time').value
+          door2Time: document.getElementById('door2Time').value,
+          door1Name: name1,
+          door2Name: name2
         });
+
+        // Update global vars and display
+        door1Name = name1;
+        door2Name = name2;
+        document.getElementById('door1NameDisplay').textContent = door1Name;
+        document.getElementById('door2NameDisplay').textContent = door2Name;
+
         showToast(t('settingsSaved'));
+        loadCards(); // Refresh card table with new door names
       } catch (e) {
         showToast(t('failedToSave'), true);
       }
@@ -994,6 +1059,8 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           document.getElementById('pendingCardSection').style.display = 'block';
           document.getElementById('pendingDoor1').checked = true;
           document.getElementById('pendingDoor2').checked = true;
+          document.getElementById('pendingDoor1Label').textContent = door1Name;
+          document.getElementById('pendingDoor2Label').textContent = door2Name;
           showToast(t('cardDetected'));
         } else if (!status.active) {
           // Timeout or cancelled
@@ -1143,11 +1210,12 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
 
         for (const entry of data.entries) {
           const rowClass = entry.granted ? 'log-granted' : 'log-denied';
+          const doorDisplayName = entry.door === 1 ? door1Name : door2Name;
           html += '<tr class="' + rowClass + '">';
           html += '<td class="log-timestamp">' + entry.timestamp + '</td>';
           html += '<td class="log-card-id">' + entry.cardId + '</td>';
           html += '<td>' + (entry.name || '') + '</td>';
-          html += '<td>' + t('door' + entry.door) + '</td>';
+          html += '<td>' + doorDisplayName + '</td>';
           html += '<td><span class="badge ' + (entry.granted ? 'success' : 'destructive') + '">';
           html += entry.granted ? t('granted') : t('denied');
           html += '</span></td>';

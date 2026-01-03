@@ -39,6 +39,8 @@ uint8_t cardCount = 0;
 // Door settings
 uint8_t door1UnlockTime = 5;  // seconds (1-30)
 uint8_t door2UnlockTime = 5;  // seconds (1-30)
+char door1Name[MAX_DOOR_NAME_LENGTH];
+char door2Name[MAX_DOOR_NAME_LENGTH];
 
 // Door state
 bool door1Unlocked = false;
@@ -93,21 +95,32 @@ void loadDoorSettings() {
   preferences.begin("doors", true);
   door1UnlockTime = preferences.getUChar("door1_time", 5);
   door2UnlockTime = preferences.getUChar("door2_time", 5);
+
+  // Load door names with defaults
+  String name1 = preferences.getString("door1_name", DEFAULT_DOOR1_NAME);
+  String name2 = preferences.getString("door2_name", DEFAULT_DOOR2_NAME);
+  strncpy(door1Name, name1.c_str(), MAX_DOOR_NAME_LENGTH - 1);
+  strncpy(door2Name, name2.c_str(), MAX_DOOR_NAME_LENGTH - 1);
+  door1Name[MAX_DOOR_NAME_LENGTH - 1] = '\0';
+  door2Name[MAX_DOOR_NAME_LENGTH - 1] = '\0';
+
   preferences.end();
 
   // Clamp values
   door1UnlockTime = constrain(door1UnlockTime, 1, 30);
   door2UnlockTime = constrain(door2UnlockTime, 1, 30);
 
-  Serial.printf("Loaded door settings: Door1=%ds, Door2=%ds\n", door1UnlockTime, door2UnlockTime);
+  Serial.printf("Loaded door settings: %s=%ds, %s=%ds\n", door1Name, door1UnlockTime, door2Name, door2UnlockTime);
 }
 
 void saveDoorSettings() {
   preferences.begin("doors", false);
   preferences.putUChar("door1_time", door1UnlockTime);
   preferences.putUChar("door2_time", door2UnlockTime);
+  preferences.putString("door1_name", door1Name);
+  preferences.putString("door2_name", door2Name);
   preferences.end();
-  Serial.printf("Saved door settings: Door1=%ds, Door2=%ds\n", door1UnlockTime, door2UnlockTime);
+  Serial.printf("Saved door settings: %s=%ds, %s=%ds\n", door1Name, door1UnlockTime, door2Name, door2UnlockTime);
 }
 
 void loadCards() {
@@ -167,6 +180,28 @@ void sanitizeName(char* dest, const char* src) {
   dest[j] = '\0';
 }
 
+// Sanitize door name: only alphanumeric, space, underscore, hyphen (max 24 chars)
+void sanitizeDoorName(char* dest, const char* src, size_t maxLen) {
+  size_t j = 0;
+  size_t start = 0;
+
+  // Skip leading spaces
+  while (src[start] == ' ') start++;
+
+  for (size_t i = start; src[i] != '\0' && j < maxLen - 1; i++) {
+    char c = src[i];
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == ' ' || c == '_' || c == '-') {
+      dest[j++] = c;
+    }
+  }
+
+  // Trim trailing spaces
+  while (j > 0 && dest[j - 1] == ' ') j--;
+
+  dest[j] = '\0';
+}
+
 bool addCard(uint32_t tagId, uint8_t doorAccess, const char* name = "") {
   // Check if exists
   int idx = findCard(tagId);
@@ -219,12 +254,12 @@ void unlockDoor(uint8_t door) {
     digitalWrite(DOOR1_PIN, DOOR1_OPEN);
     door1Unlocked = true;
     door1UnlockStart = millis();
-    Serial.println("Door 1 UNLOCKED");
+    Serial.printf("%s UNLOCKED\n", door1Name);
   } else if (door == 2) {
     digitalWrite(DOOR2_PIN, DOOR2_OPEN);
     door2Unlocked = true;
     door2UnlockStart = millis();
-    Serial.println("Door 2 UNLOCKED");
+    Serial.printf("%s UNLOCKED\n", door2Name);
   }
 }
 
@@ -232,11 +267,11 @@ void lockDoor(uint8_t door) {
   if (door == 1) {
     digitalWrite(DOOR1_PIN, DOOR1_CLOSE);
     door1Unlocked = false;
-    Serial.println("Door 1 LOCKED");
+    Serial.printf("%s LOCKED\n", door1Name);
   } else if (door == 2) {
     digitalWrite(DOOR2_PIN, DOOR2_CLOSE);
     door2Unlocked = false;
-    Serial.println("Door 2 LOCKED");
+    Serial.printf("%s LOCKED\n", door2Name);
   }
 }
 
@@ -437,6 +472,8 @@ void handleApiStatus() {
   json += "\"maxCards\":" + String(MAX_CARDS) + ",";
   json += "\"door1Time\":" + String(door1UnlockTime) + ",";
   json += "\"door2Time\":" + String(door2UnlockTime) + ",";
+  json += "\"door1Name\":\"" + String(door1Name) + "\",";
+  json += "\"door2Name\":\"" + String(door2Name) + "\",";
   json += "\"door1Unlocked\":" + String(door1Unlocked ? "true" : "false") + ",";
   json += "\"door2Unlocked\":" + String(door2Unlocked ? "true" : "false");
   json += "}";
@@ -449,7 +486,9 @@ void handleApiConfig() {
   if (server.method() == HTTP_GET) {
     String json = "{";
     json += "\"door1Time\":" + String(door1UnlockTime) + ",";
-    json += "\"door2Time\":" + String(door2UnlockTime);
+    json += "\"door2Time\":" + String(door2UnlockTime) + ",";
+    json += "\"door1Name\":\"" + String(door1Name) + "\",";
+    json += "\"door2Name\":\"" + String(door2Name) + "\"";
     json += "}";
     server.send(200, "application/json", json);
   } else if (server.method() == HTTP_POST) {
@@ -458,6 +497,18 @@ void handleApiConfig() {
     }
     if (server.hasArg("door2Time")) {
       door2UnlockTime = constrain(server.arg("door2Time").toInt(), 1, 30);
+    }
+    if (server.hasArg("door1Name")) {
+      sanitizeDoorName(door1Name, server.arg("door1Name").c_str(), MAX_DOOR_NAME_LENGTH);
+      if (strlen(door1Name) == 0) {
+        strncpy(door1Name, DEFAULT_DOOR1_NAME, MAX_DOOR_NAME_LENGTH - 1);
+      }
+    }
+    if (server.hasArg("door2Name")) {
+      sanitizeDoorName(door2Name, server.arg("door2Name").c_str(), MAX_DOOR_NAME_LENGTH);
+      if (strlen(door2Name) == 0) {
+        strncpy(door2Name, DEFAULT_DOOR2_NAME, MAX_DOOR_NAME_LENGTH - 1);
+      }
     }
     saveDoorSettings();
     server.send(200, "application/json", "{\"success\":true}");
