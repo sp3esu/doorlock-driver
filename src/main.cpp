@@ -21,6 +21,7 @@ struct CardEntry {
   uint32_t tagId;
   uint8_t doorAccess;  // bit 0 = door1, bit 1 = door2
   bool active;
+  char name[8];        // 7 chars + null terminator
 };
 
 // ============================================================================
@@ -116,6 +117,20 @@ void loadCards() {
 
   if (cardCount > 0) {
     preferences.getBytes("data", cards, sizeof(CardEntry) * cardCount);
+    // Sanitize names for backward compatibility (old cards may have garbage)
+    for (int i = 0; i < cardCount; i++) {
+      bool valid = true;
+      for (int j = 0; j < 7 && cards[i].name[j] != '\0'; j++) {
+        if (cards[i].name[j] < 32 || cards[i].name[j] > 126) {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) {
+        cards[i].name[0] = '\0';
+      }
+      cards[i].name[7] = '\0';  // Ensure null termination
+    }
   }
   preferences.end();
   Serial.printf("Loaded %d cards\n", cardCount);
@@ -139,13 +154,27 @@ int findCard(uint32_t tagId) {
   return -1;
 }
 
-bool addCard(uint32_t tagId, uint8_t doorAccess) {
+// Sanitize name: only alphanumeric, space, underscore, hyphen
+void sanitizeName(char* dest, const char* src) {
+  int j = 0;
+  for (int i = 0; src[i] != '\0' && j < 7; i++) {
+    char c = src[i];
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == ' ' || c == '_' || c == '-') {
+      dest[j++] = c;
+    }
+  }
+  dest[j] = '\0';
+}
+
+bool addCard(uint32_t tagId, uint8_t doorAccess, const char* name = "") {
   // Check if exists
   int idx = findCard(tagId);
   if (idx >= 0) {
     // Update existing
     cards[idx].doorAccess = doorAccess;
     cards[idx].active = true;
+    sanitizeName(cards[idx].name, name);
     saveCards();
     return true;
   }
@@ -156,6 +185,7 @@ bool addCard(uint32_t tagId, uint8_t doorAccess) {
   cards[cardCount].tagId = tagId;
   cards[cardCount].doorAccess = doorAccess;
   cards[cardCount].active = true;
+  sanitizeName(cards[cardCount].name, name);
   cardCount++;
   saveCards();
   return true;
@@ -304,8 +334,17 @@ void flushLogBuffer() {
 
 void addLogEntry(uint32_t cardId, uint8_t door, bool granted) {
   String timestamp = getTimestamp();
+
+  // Look up card name
+  String cardName = "";
+  int idx = findCard(cardId);
+  if (idx >= 0) {
+    cardName = String(cards[idx].name);
+  }
+
   String entry = timestamp + "," +
                  String(cardId) + "," +
+                 cardName + "," +
                  String(door) + "," +
                  (granted ? "GRANTED" : "DENIED") + "\n";
 
@@ -455,6 +494,7 @@ void handleApiCards() {
       if (i > 0) json += ",";
       json += "{";
       json += "\"id\":" + String(cards[i].tagId) + ",";
+      json += "\"name\":\"" + String(cards[i].name) + "\",";
       json += "\"door1\":" + String((cards[i].doorAccess & 1) ? "true" : "false") + ",";
       json += "\"door2\":" + String((cards[i].doorAccess & 2) ? "true" : "false") + ",";
       json += "\"active\":" + String(cards[i].active ? "true" : "false");
@@ -467,6 +507,7 @@ void handleApiCards() {
     uint32_t tagId = strtoul(server.arg("id").c_str(), NULL, 10);
     bool door1 = server.arg("door1") == "true" || server.arg("door1") == "1";
     bool door2 = server.arg("door2") == "true" || server.arg("door2") == "1";
+    String name = server.arg("name");
     uint8_t access = (door1 ? 1 : 0) | (door2 ? 2 : 0);
 
     if (tagId == 0) {
@@ -474,7 +515,7 @@ void handleApiCards() {
       return;
     }
 
-    if (addCard(tagId, access)) {
+    if (addCard(tagId, access, name.c_str())) {
       server.send(200, "application/json", "{\"success\":true}");
     } else {
       server.send(400, "application/json", "{\"error\":\"Card limit reached\"}");
@@ -595,17 +636,29 @@ void handleApiLogs() {
   for (int i = lines.size() - 1; i >= 0 && count < limit; i--) {
     String& line = lines[i];
 
-    // Parse CSV: timestamp,cardId,door,result
+    // Parse CSV: timestamp,cardId,name,door,result (new) or timestamp,cardId,door,result (old)
     int comma1 = line.indexOf(',');
     int comma2 = line.indexOf(',', comma1 + 1);
     int comma3 = line.indexOf(',', comma2 + 1);
+    int comma4 = line.indexOf(',', comma3 + 1);
 
     if (comma1 < 0 || comma2 < 0 || comma3 < 0) continue;
 
     String ts = line.substring(0, comma1);
     String cardId = line.substring(comma1 + 1, comma2);
-    String door = line.substring(comma2 + 1, comma3);
-    String result = line.substring(comma3 + 1);
+    String cardName, door, result;
+
+    if (comma4 >= 0) {
+      // New format: timestamp,cardId,name,door,result
+      cardName = line.substring(comma2 + 1, comma3);
+      door = line.substring(comma3 + 1, comma4);
+      result = line.substring(comma4 + 1);
+    } else {
+      // Old format: timestamp,cardId,door,result
+      cardName = "";
+      door = line.substring(comma2 + 1, comma3);
+      result = line.substring(comma3 + 1);
+    }
     result.trim();
 
     // Apply filters
@@ -620,6 +673,7 @@ void handleApiLogs() {
 
     json += "{\"timestamp\":\"" + ts + "\",";
     json += "\"cardId\":" + cardId + ",";
+    json += "\"name\":\"" + cardName + "\",";
     json += "\"door\":" + door + ",";
     json += "\"granted\":" + String(result == "GRANTED" ? "true" : "false") + "}";
     count++;

@@ -500,6 +500,10 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         <div class="section-title" data-i18n="newCardDetected">Wykryto Nową Kartę</div>
         <div style="background:var(--secondary);padding:1rem;border-radius:var(--radius)">
           <p class="mb-2"><strong data-i18n="cardId">ID Karty:</strong> <span id="pendingCardId"></span></p>
+          <div class="form-group mb-2">
+            <label for="pendingName" data-i18n="name">Nazwa</label>
+            <input type="text" id="pendingName" maxlength="7" pattern="[A-Za-z0-9 _-]*" data-i18n-placeholder="enterName" placeholder="Nazwa (max 7 znaków)" oninput="this.value = this.value.replace(/[^A-Za-z0-9 _-]/g, '')">
+          </div>
           <div class="flex gap-2 mb-2">
             <label class="checkbox-wrapper">
               <input type="checkbox" id="pendingDoor1" checked>
@@ -678,6 +682,8 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         learnOnReader2: "Dodaj przy Czytniku 2",
         newCardDetected: "Wykryto Nową Kartę",
         cardId: "ID Karty:",
+        name: "Nazwa",
+        enterName: "Nazwa (max 7 znaków)",
         addCard: "Dodaj Kartę",
         registeredCards: "Zarejestrowane Karty",
         noCardsRegistered: "Brak zarejestrowanych kart",
@@ -759,6 +765,8 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         learnOnReader2: "Learn on Reader 2",
         newCardDetected: "New Card Detected",
         cardId: "Card ID:",
+        name: "Name",
+        enterName: "Name (max 7 chars)",
         addCard: "Add Card",
         registeredCards: "Registered Cards",
         noCardsRegistered: "No cards registered",
@@ -908,10 +916,11 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           return;
         }
 
-        let html = '<table><thead><tr><th>' + t('cardId').replace(':', '') + '</th><th>' + t('door1') + '</th><th>' + t('door2') + '</th><th></th></tr></thead><tbody>';
+        let html = '<table><thead><tr><th>' + t('cardId').replace(':', '') + '</th><th>' + t('name') + '</th><th>' + t('door1') + '</th><th>' + t('door2') + '</th><th></th></tr></thead><tbody>';
         for (const card of cards) {
           html += '<tr>';
           html += '<td>' + card.id + '</td>';
+          html += '<td><input type="text" maxlength="7" value="' + (card.name || '') + '" style="width:80px" oninput="this.value = this.value.replace(/[^A-Za-z0-9 _-]/g, \'\')" onchange="updateCardName(' + card.id + ', this.value, ' + card.door1 + ', ' + card.door2 + ')"></td>';
           html += '<td><input type="checkbox" ' + (card.door1 ? 'checked' : '') + ' onchange="updateCard(' + card.id + ', this.checked, ' + card.door2 + ')"></td>';
           html += '<td><input type="checkbox" ' + (card.door2 ? 'checked' : '') + ' onchange="updateCard(' + card.id + ', ' + card.door1 + ', this.checked)"></td>';
           html += '<td><button class="btn btn-destructive btn-sm" onclick="deleteCard(' + card.id + ')">' + t('delete') + '</button></td>';
@@ -1021,10 +1030,12 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       try {
         await api('/api/cards', 'POST', {
           id: currentPendingCard,
+          name: document.getElementById('pendingName').value,
           door1: document.getElementById('pendingDoor1').checked,
           door2: document.getElementById('pendingDoor2').checked
         });
         document.getElementById('pendingCardSection').style.display = 'none';
+        document.getElementById('pendingName').value = '';
         currentPendingCard = 0;
         showToast(t('cardAdded'));
         loadCards();
@@ -1036,6 +1047,7 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
 
     function cancelPendingCard() {
       document.getElementById('pendingCardSection').style.display = 'none';
+      document.getElementById('pendingName').value = '';
       currentPendingCard = 0;
     }
 
@@ -1043,6 +1055,16 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
     async function updateCard(id, door1, door2) {
       try {
         await api('/api/cards', 'POST', { id, door1, door2 });
+        showToast(t('cardUpdated'));
+      } catch (e) {
+        showToast(t('failedToUpdateCard'), true);
+        loadCards();
+      }
+    }
+
+    async function updateCardName(id, name, door1, door2) {
+      try {
+        await api('/api/cards', 'POST', { id, name, door1, door2 });
         showToast(t('cardUpdated'));
       } catch (e) {
         showToast(t('failedToUpdateCard'), true);
@@ -1114,6 +1136,7 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         let html = '<table><thead><tr>';
         html += '<th>' + t('timestamp') + '</th>';
         html += '<th>' + t('cardId').replace(':', '') + '</th>';
+        html += '<th>' + t('name') + '</th>';
         html += '<th>' + t('door1').replace('1', '') + '</th>';
         html += '<th>' + t('result') + '</th>';
         html += '</tr></thead><tbody>';
@@ -1123,6 +1146,7 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           html += '<tr class="' + rowClass + '">';
           html += '<td class="log-timestamp">' + entry.timestamp + '</td>';
           html += '<td class="log-card-id">' + entry.cardId + '</td>';
+          html += '<td>' + (entry.name || '') + '</td>';
           html += '<td>' + t('door' + entry.door) + '</td>';
           html += '<td><span class="badge ' + (entry.granted ? 'success' : 'destructive') + '">';
           html += entry.granted ? t('granted') : t('denied');
