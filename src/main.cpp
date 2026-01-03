@@ -10,10 +10,6 @@
 #include "webui.h"
 #include "config.h"
 
-// Derived door lock states (opposite of open)
-#define DOOR1_CLOSE (!DOOR1_OPEN)
-#define DOOR2_CLOSE (!DOOR2_OPEN)
-
 // ============================================================================
 // DATA STRUCTURES
 // ============================================================================
@@ -41,6 +37,16 @@ uint8_t door1UnlockTime = 5;  // seconds (1-30)
 uint8_t door2UnlockTime = 5;  // seconds (1-30)
 char door1Name[MAX_DOOR_NAME_LENGTH];
 char door2Name[MAX_DOOR_NAME_LENGTH];
+
+// Door open states (true = HIGH/active-high relay, false = LOW/active-low relay)
+bool door1OpenHigh = false;
+bool door2OpenHigh = false;
+
+// Helper functions to get actual GPIO values for door control
+inline int getDoor1Open() { return door1OpenHigh ? HIGH : LOW; }
+inline int getDoor1Close() { return door1OpenHigh ? LOW : HIGH; }
+inline int getDoor2Open() { return door2OpenHigh ? HIGH : LOW; }
+inline int getDoor2Close() { return door2OpenHigh ? LOW : HIGH; }
 
 // Door state
 bool door1Unlocked = false;
@@ -104,13 +110,19 @@ void loadDoorSettings() {
   door1Name[MAX_DOOR_NAME_LENGTH - 1] = '\0';
   door2Name[MAX_DOOR_NAME_LENGTH - 1] = '\0';
 
+  // Load door open states (false = LOW/default, true = HIGH)
+  door1OpenHigh = preferences.getBool("door1_high", (DEFAULT_DOOR1_OPEN == HIGH));
+  door2OpenHigh = preferences.getBool("door2_high", (DEFAULT_DOOR2_OPEN == HIGH));
+
   preferences.end();
 
   // Clamp values
   door1UnlockTime = constrain(door1UnlockTime, 1, 30);
   door2UnlockTime = constrain(door2UnlockTime, 1, 30);
 
-  Serial.printf("Loaded door settings: %s=%ds, %s=%ds\n", door1Name, door1UnlockTime, door2Name, door2UnlockTime);
+  Serial.printf("Loaded door settings: %s=%ds (open=%s), %s=%ds (open=%s)\n",
+                door1Name, door1UnlockTime, door1OpenHigh ? "HIGH" : "LOW",
+                door2Name, door2UnlockTime, door2OpenHigh ? "HIGH" : "LOW");
 }
 
 void saveDoorSettings() {
@@ -119,8 +131,12 @@ void saveDoorSettings() {
   preferences.putUChar("door2_time", door2UnlockTime);
   preferences.putString("door1_name", door1Name);
   preferences.putString("door2_name", door2Name);
+  preferences.putBool("door1_high", door1OpenHigh);
+  preferences.putBool("door2_high", door2OpenHigh);
   preferences.end();
-  Serial.printf("Saved door settings: %s=%ds, %s=%ds\n", door1Name, door1UnlockTime, door2Name, door2UnlockTime);
+  Serial.printf("Saved door settings: %s=%ds (open=%s), %s=%ds (open=%s)\n",
+                door1Name, door1UnlockTime, door1OpenHigh ? "HIGH" : "LOW",
+                door2Name, door2UnlockTime, door2OpenHigh ? "HIGH" : "LOW");
 }
 
 void loadCards() {
@@ -251,12 +267,12 @@ bool hasAccess(uint32_t tagId, uint8_t door) {
 // ============================================================================
 void unlockDoor(uint8_t door) {
   if (door == 1) {
-    digitalWrite(DOOR1_PIN, DOOR1_OPEN);
+    digitalWrite(DOOR1_PIN, getDoor1Open());
     door1Unlocked = true;
     door1UnlockStart = millis();
     Serial.printf("%s UNLOCKED\n", door1Name);
   } else if (door == 2) {
-    digitalWrite(DOOR2_PIN, DOOR2_OPEN);
+    digitalWrite(DOOR2_PIN, getDoor2Open());
     door2Unlocked = true;
     door2UnlockStart = millis();
     Serial.printf("%s UNLOCKED\n", door2Name);
@@ -265,11 +281,11 @@ void unlockDoor(uint8_t door) {
 
 void lockDoor(uint8_t door) {
   if (door == 1) {
-    digitalWrite(DOOR1_PIN, DOOR1_CLOSE);
+    digitalWrite(DOOR1_PIN, getDoor1Close());
     door1Unlocked = false;
     Serial.printf("%s LOCKED\n", door1Name);
   } else if (door == 2) {
-    digitalWrite(DOOR2_PIN, DOOR2_CLOSE);
+    digitalWrite(DOOR2_PIN, getDoor2Close());
     door2Unlocked = false;
     Serial.printf("%s LOCKED\n", door2Name);
   }
@@ -474,6 +490,8 @@ void handleApiStatus() {
   json += "\"door2Time\":" + String(door2UnlockTime) + ",";
   json += "\"door1Name\":\"" + String(door1Name) + "\",";
   json += "\"door2Name\":\"" + String(door2Name) + "\",";
+  json += "\"door1OpenHigh\":" + String(door1OpenHigh ? "true" : "false") + ",";
+  json += "\"door2OpenHigh\":" + String(door2OpenHigh ? "true" : "false") + ",";
   json += "\"door1Unlocked\":" + String(door1Unlocked ? "true" : "false") + ",";
   json += "\"door2Unlocked\":" + String(door2Unlocked ? "true" : "false");
   json += "}";
@@ -488,7 +506,9 @@ void handleApiConfig() {
     json += "\"door1Time\":" + String(door1UnlockTime) + ",";
     json += "\"door2Time\":" + String(door2UnlockTime) + ",";
     json += "\"door1Name\":\"" + String(door1Name) + "\",";
-    json += "\"door2Name\":\"" + String(door2Name) + "\"";
+    json += "\"door2Name\":\"" + String(door2Name) + "\",";
+    json += "\"door1OpenHigh\":" + String(door1OpenHigh ? "true" : "false") + ",";
+    json += "\"door2OpenHigh\":" + String(door2OpenHigh ? "true" : "false");
     json += "}";
     server.send(200, "application/json", json);
   } else if (server.method() == HTTP_POST) {
@@ -509,6 +529,12 @@ void handleApiConfig() {
       if (strlen(door2Name) == 0) {
         strncpy(door2Name, DEFAULT_DOOR2_NAME, MAX_DOOR_NAME_LENGTH - 1);
       }
+    }
+    if (server.hasArg("door1OpenHigh")) {
+      door1OpenHigh = (server.arg("door1OpenHigh") == "true" || server.arg("door1OpenHigh") == "1");
+    }
+    if (server.hasArg("door2OpenHigh")) {
+      door2OpenHigh = (server.arg("door2OpenHigh") == "true" || server.arg("door2OpenHigh") == "1");
     }
     saveDoorSettings();
     server.send(200, "application/json", "{\"success\":true}");
@@ -914,15 +940,15 @@ void setup() {
   pinMode(STATUS_LED_PIN, OUTPUT);
   pinMode(DOOR1_PIN, OUTPUT);
   pinMode(DOOR2_PIN, OUTPUT);
-
-  // Start with doors locked
-  digitalWrite(DOOR1_PIN, DOOR1_CLOSE);
-  digitalWrite(DOOR2_PIN, DOOR2_CLOSE);
   digitalWrite(STATUS_LED_PIN, LOW);
 
-  // Load configuration
+  // Load configuration FIRST (needed for door open state)
   loadDoorSettings();
   loadCards();
+
+  // Start with doors locked (after settings loaded)
+  digitalWrite(DOOR1_PIN, getDoor1Close());
+  digitalWrite(DOOR2_PIN, getDoor2Close());
 
   // Initialize filesystem for logging
   if (!LittleFS.begin(true)) {

@@ -14,8 +14,8 @@
 #define READER2_RX_PIN 17      // UART2 RX for Reader 2
 #define DOOR1_PIN 18           // Door 1 lock output
 #define DOOR2_PIN 19           // Door 2 lock output
-#define DOOR1_OPEN LOW         // State to unlock door 1
-#define DOOR2_OPEN LOW         // State to unlock door 2
+#define DEFAULT_DOOR1_OPEN LOW // Default state to unlock door 1 (LOW=active-low relay)
+#define DEFAULT_DOOR2_OPEN LOW // Default state to unlock door 2 (LOW=active-low relay)
 #define STATUS_LED_PIN 2       // Built-in LED for status indication
 
 // ============================================================================

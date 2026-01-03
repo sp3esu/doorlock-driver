@@ -321,6 +321,79 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       accent-color: var(--primary);
     }
 
+    /* Toggle Switch */
+    .toggle-wrapper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .toggle-label {
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--foreground);
+    }
+
+    .toggle-sublabel {
+      font-size: 0.75rem;
+      color: var(--muted-foreground);
+      margin-left: 0.5rem;
+    }
+
+    .toggle {
+      position: relative;
+      width: 3rem;
+      height: 1.5rem;
+      flex-shrink: 0;
+    }
+
+    .toggle input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .toggle-slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: var(--muted);
+      border: 1px solid var(--border);
+      transition: 0.2s;
+      border-radius: 9999px;
+    }
+
+    .toggle-slider:before {
+      position: absolute;
+      content: "";
+      height: 1rem;
+      width: 1rem;
+      left: 0.2rem;
+      bottom: 0.19rem;
+      background-color: white;
+      transition: 0.2s;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+
+    .toggle input:checked + .toggle-slider {
+      background-color: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .toggle input:checked + .toggle-slider:before {
+      transform: translateX(1.5rem);
+    }
+
+    .toggle input:focus + .toggle-slider {
+      box-shadow: 0 0 0 2px rgba(10, 10, 10, 0.1);
+    }
+
     .learning-indicator {
       display: none;
       padding: 1rem;
@@ -563,6 +636,16 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
             <label for="door1Name" data-i18n="doorName">Nazwa drzwi</label>
             <input type="text" id="door1Name" maxlength="24" data-i18n-placeholder="enterDoorName" placeholder="Wprowadź nazwę (max 24 znaki)" oninput="validateDoorName(this)">
           </div>
+          <div class="toggle-wrapper">
+            <span>
+              <span class="toggle-label" data-i18n="relayType">Typ przekaźnika</span>
+              <span class="toggle-sublabel" id="door1RelayLabel">LOW</span>
+            </span>
+            <label class="toggle">
+              <input type="checkbox" id="door1OpenHigh">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
           <div class="flex flex-between flex-center gap-2 mb-4">
             <label class="text-sm text-muted" style="margin:0" data-i18n="unlockTime">Czas otwarcia:</label>
             <input type="range" id="door1Time" min="1" max="30" value="5" style="flex:1">
@@ -581,6 +664,16 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           <div class="form-group mb-2">
             <label for="door2Name" data-i18n="doorName">Nazwa drzwi</label>
             <input type="text" id="door2Name" maxlength="24" data-i18n-placeholder="enterDoorName" placeholder="Wprowadź nazwę (max 24 znaki)" oninput="validateDoorName(this)">
+          </div>
+          <div class="toggle-wrapper">
+            <span>
+              <span class="toggle-label" data-i18n="relayType">Typ przekaźnika</span>
+              <span class="toggle-sublabel" id="door2RelayLabel">LOW</span>
+            </span>
+            <label class="toggle">
+              <input type="checkbox" id="door2OpenHigh">
+              <span class="toggle-slider"></span>
+            </label>
           </div>
           <div class="flex flex-between flex-center gap-2 mb-4">
             <label class="text-sm text-muted" style="margin:0" data-i18n="unlockTime">Czas otwarcia:</label>
@@ -680,6 +773,9 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         locked: "Zamknięte",
         unlocked: "Otwarte",
         unlockTime: "Czas otwarcia:",
+        relayType: "Typ przekaźnika",
+        relayActiveHigh: "Aktywny HIGH",
+        relayActiveLow: "Aktywny LOW",
         testUnlock: "Test Otwarcia",
         saveDoorSettings: "Zapisz Ustawienia Drzwi",
         learningModeActive: "Tryb Uczenia Aktywny",
@@ -766,6 +862,9 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
         locked: "Locked",
         unlocked: "Unlocked",
         unlockTime: "Unlock time:",
+        relayType: "Relay Type",
+        relayActiveHigh: "Active HIGH",
+        relayActiveLow: "Active LOW",
         testUnlock: "Test Unlock",
         saveDoorSettings: "Save Door Settings",
         learningModeActive: "Learning Mode Active",
@@ -860,12 +959,23 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
         el.placeholder = t(el.dataset.i18nPlaceholder);
       });
+      // Update relay labels with current language
+      updateRelayLabel(1, door1OpenHigh);
+      updateRelayLabel(2, door2OpenHigh);
     }
 
     let pollingInterval = null;
     let currentPendingCard = 0;
     let door1Name = 'Door 1';
     let door2Name = 'Door 2';
+    let door1OpenHigh = false;
+    let door2OpenHigh = false;
+
+    // Update relay label display
+    function updateRelayLabel(door, isHigh) {
+      const label = document.getElementById('door' + door + 'RelayLabel');
+      label.textContent = isHigh ? t('relayActiveHigh') : t('relayActiveLow');
+    }
 
     // Validate door name input (only allowed characters)
     function validateDoorName(input) {
@@ -935,6 +1045,20 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           document.getElementById('door2TimeVal').textContent = status.door2Time;
         }
 
+        // Door open states (relay type)
+        door1OpenHigh = status.door1OpenHigh || false;
+        door2OpenHigh = status.door2OpenHigh || false;
+        const door1OpenHighInput = document.getElementById('door1OpenHigh');
+        const door2OpenHighInput = document.getElementById('door2OpenHigh');
+        if (document.activeElement !== door1OpenHighInput) {
+          door1OpenHighInput.checked = door1OpenHigh;
+          updateRelayLabel(1, door1OpenHigh);
+        }
+        if (document.activeElement !== door2OpenHighInput) {
+          door2OpenHighInput.checked = door2OpenHigh;
+          updateRelayLabel(2, door2OpenHigh);
+        }
+
         // Door status
         updateDoorStatus(1, status.door1Unlocked);
         updateDoorStatus(2, status.door2Unlocked);
@@ -987,6 +1111,14 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
       document.getElementById('door2TimeVal').textContent = this.value;
     });
 
+    // Relay type toggles
+    document.getElementById('door1OpenHigh').addEventListener('change', function() {
+      updateRelayLabel(1, this.checked);
+    });
+    document.getElementById('door2OpenHigh').addEventListener('change', function() {
+      updateRelayLabel(2, this.checked);
+    });
+
     // Save config
     async function saveConfig() {
       const name1 = document.getElementById('door1Name').value.trim();
@@ -1003,12 +1135,16 @@ const char WEBUI_HTML[] PROGMEM = R"rawliteral(
           door1Time: document.getElementById('door1Time').value,
           door2Time: document.getElementById('door2Time').value,
           door1Name: name1,
-          door2Name: name2
+          door2Name: name2,
+          door1OpenHigh: document.getElementById('door1OpenHigh').checked,
+          door2OpenHigh: document.getElementById('door2OpenHigh').checked
         });
 
         // Update global vars and display
         door1Name = name1;
         door2Name = name2;
+        door1OpenHigh = document.getElementById('door1OpenHigh').checked;
+        door2OpenHigh = document.getElementById('door2OpenHigh').checked;
         document.getElementById('door1NameDisplay').textContent = door1Name;
         document.getElementById('door2NameDisplay').textContent = door2Name;
 
