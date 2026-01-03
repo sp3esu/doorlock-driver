@@ -10,6 +10,7 @@ ESP32-basiertes Zugangskontrollsystem mit zwei RFID-Kartenlesern für die Verwal
 
 - Zwei RDM6300 125KHz RFID-Kartenleser
 - Unabhängige Türzugangskontrolle mit konfigurierbarer Entsperrdauer
+- OLED-Statusanzeige mit IP-Adresse und Türzuständen
 - Webbasiertes Verwaltungspanel mit Authentifizierung
 - Kartenlernmodus über Web-Interface
 - WiFi-Stationsmodus mit automatischem AP-Fallback für die Einrichtung
@@ -21,6 +22,7 @@ ESP32-basiertes Zugangskontrollsystem mit zwei RFID-Kartenlesern für die Verwal
 |------------|--------|----------|
 | ESP32 Dev Board | 1 | Jeder ESP32 mit 4MB Flash |
 | RDM6300 RFID-Leser | 2 | 125KHz Leser |
+| SSD1306 OLED-Display | 1 | 128x64 I2C (0,96") |
 | Relaismodul | 2 | Für Elektromagnetschlösser |
 | Elektromagnetschloss | 2 | 12V empfohlen |
 | Netzteil | 1 | 12V für Schlösser, 5V/3.3V für ESP32 |
@@ -33,6 +35,8 @@ ESP32-basiertes Zugangskontrollsystem mit zwei RFID-Kartenlesern für die Verwal
 | GPIO17 | Leser 2 RX | Mit RDM6300 TX verbinden |
 | GPIO18 | Tür 1 Schloss | LOW = entsperrt |
 | GPIO19 | Tür 2 Schloss | LOW = entsperrt |
+| GPIO21 | OLED SDA | I2C Daten |
+| GPIO22 | OLED SCL | I2C Takt |
 | GPIO2 | Status-LED | Eingebaute LED |
 
 ### RDM6300 Modul-Pinbelegung
@@ -71,6 +75,13 @@ VIN(5V)<------------ VCC
 ESP32                Relaismodul (pro Tür)
 -----                ---------------------
 GPIO18/19 ---------> IN
+GND       ---------> GND
+
+ESP32                SSD1306 OLED (128x64)
+-----                ---------------------
+GPIO21    ---------> SDA
+GPIO22    ---------> SCL
+3.3V      ---------> VCC
 GND       ---------> GND
 ```
 
@@ -232,8 +243,8 @@ Verwendet ESP32 NVS (Non-Volatile Storage):
 ## Speicherverbrauch
 
 ```
-RAM:   15,1% (49,6KB von 320KB)
-Flash: 65,7% (861KB von 1,3MB)
+RAM:   16,5% (54KB von 320KB)
+Flash: 50,7% (997KB von 1,9MB)
 ```
 
 ## Lizenz

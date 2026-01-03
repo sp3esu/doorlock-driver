@@ -70,8 +70,18 @@
 #define RFID_TASK_STACK_SIZE 4096        // Stack size for RFID task (Core 1)
 #define WIFI_TASK_STACK_SIZE 8192        // Stack size for WiFi/Web task (Core 0)
 #define LOG_TASK_STACK_SIZE 4096         // Stack size for log flush task (Core 0)
+#define DISPLAY_TASK_STACK_SIZE 4096     // Stack size for display task (Core 0)
 #define RFID_TASK_PRIORITY 2             // Higher priority for time-critical RFID
 #define WIFI_TASK_PRIORITY 1             // Normal priority for web server
 #define LOG_TASK_PRIORITY 0              // Lowest priority for background logging
+#define DISPLAY_TASK_PRIORITY 0          // Lowest priority for display updates
+
+// ============================================================================
+// OLED DISPLAY SETTINGS (SSD1306 128x64 via I2C)
+// ============================================================================
+#define DISPLAY_SDA_PIN 21               // I2C SDA (ESP32 default)
+#define DISPLAY_SCL_PIN 22               // I2C SCL (ESP32 default)
+#define DISPLAY_I2C_ADDRESS 0x3C         // Default SSD1306 address (some use 0x3D)
+#define DISPLAY_UPDATE_INTERVAL 250      // ms between display refreshes
 
 #endif

@@ -44,6 +44,8 @@ GPIO16       Reader 1 RX (UART1)   Connect to RDM6300 TX
 GPIO17       Reader 2 RX (UART2)   Connect to RDM6300 TX
 GPIO18       Door 1 Lock           LOW = unlock, needs relay/driver
 GPIO19       Door 2 Lock           LOW = unlock, needs relay/driver
+GPIO21       OLED SDA (I2C)        Connect to SSD1306 SDA
+GPIO22       OLED SCL (I2C)        Connect to SSD1306 SCL
 GPIO2        Status LED            Built-in LED (AP mode indicator)
 ```
 
@@ -60,6 +62,13 @@ ESP32          Door Lock 1            ESP32          Door Lock 2
 ------         -----------            ------         -----------
 GPIO18 ------> Relay IN               GPIO19 ------> Relay IN
 GND ---------> Relay GND              GND ---------> Relay GND
+
+ESP32          SSD1306 OLED (128x64)
+------         ---------------------
+GPIO21 ------> SDA
+GPIO22 ------> SCL
+3.3V --------> VCC
+GND ---------> GND
 
 Note: Electromagnetic locks require relay modules or transistor drivers.
 ESP32 GPIO cannot directly drive electromagnetic locks (current too high).
@@ -82,7 +91,8 @@ ESP32 GPIO cannot directly drive electromagnetic locks (current too high).
 2. **Web Server** - Configuration UI and REST API
 3. **Card Readers** - Dual RDM6300 on UART1/UART2
 4. **Door Control** - Non-blocking timers for unlock duration
-5. **Storage** - Preferences library (NVS) for persistent config
+5. **OLED Display** - SSD1306 128x64 showing IP and door status
+6. **Storage** - Preferences library (NVS) for persistent config
 
 ### Storage Structure
 
@@ -140,6 +150,7 @@ Uses ESP32 Preferences (NVS) with three namespaces:
 | Library | Version | Purpose |
 |---------|---------|---------|
 | rdm6300 | 2.0.0 | 125KHz RFID reader interface |
+| U8g2 | 2.35.19 | SSD1306 OLED display driver |
 | WiFi | Built-in | ESP32 WiFi connectivity |
 | WebServer | Built-in | HTTP server |
 | Preferences | Built-in | NVS key-value storage |
@@ -170,6 +181,12 @@ All configuration is centralized in `src/config.h`:
 #define MAX_CARDS 10
 #define SERIAL_BAUD 115200
 #define RFID_BAUD 9600
+
+// OLED Display (SSD1306 128x64 via I2C)
+#define DISPLAY_SDA_PIN 21
+#define DISPLAY_SCL_PIN 22
+#define DISPLAY_I2C_ADDRESS 0x3C        // Some modules use 0x3D
+#define DISPLAY_UPDATE_INTERVAL 250     // ms
 ```
 
 ## Web UI Authentication

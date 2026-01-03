@@ -7,6 +7,8 @@
 #include <LittleFS.h>
 #include <time.h>
 #include <vector>
+#include <U8g2lib.h>
+#include <Wire.h>
 #include "webui.h"
 #include "config.h"
 
@@ -40,6 +42,10 @@ SemaphoreHandle_t learningMutex = NULL;   // Protects learning mode variables
 TaskHandle_t rfidTaskHandle = NULL;
 TaskHandle_t wifiTaskHandle = NULL;
 TaskHandle_t logFlushTaskHandle = NULL;
+TaskHandle_t displayTaskHandle = NULL;
+
+// OLED Display (SSD1306 128x64 via I2C)
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C display(U8G2_R0, /* reset=*/ U8X8_PIN_NONE);
 
 // Log queue for non-blocking logging
 QueueHandle_t logQueue = NULL;
@@ -1053,8 +1059,95 @@ void setupOTA() {
 }
 
 // ============================================================================
+// OLED DISPLAY
+// ============================================================================
+void setupDisplay() {
+  Wire.begin(DISPLAY_SDA_PIN, DISPLAY_SCL_PIN);
+  display.begin();
+  display.setFont(u8g2_font_6x10_tf);
+  display.clearBuffer();
+  display.drawStr(10, 30, "Card Reader");
+  display.drawStr(10, 45, "Initializing...");
+  display.sendBuffer();
+  Serial.println("OLED display initialized");
+}
+
+void updateDisplay() {
+  char line1[22];  // Max 21 chars + null
+  char line2[22];
+  char line3[22];
+
+  // Get network info
+  if (isAPMode) {
+    snprintf(line1, sizeof(line1), "Setup: %s", WiFi.softAPIP().toString().c_str());
+  } else {
+    snprintf(line1, sizeof(line1), "%s", WiFi.localIP().toString().c_str());
+  }
+
+  // Get door states (with mutex protection)
+  bool d1Unlocked = false;
+  bool d2Unlocked = false;
+  char d1Name[MAX_DOOR_NAME_LENGTH];
+  char d2Name[MAX_DOOR_NAME_LENGTH];
+
+  if (xSemaphoreTake(doorStateMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+    d1Unlocked = door1Unlocked;
+    d2Unlocked = door2Unlocked;
+    strncpy(d1Name, door1Name, sizeof(d1Name));
+    strncpy(d2Name, door2Name, sizeof(d2Name));
+    xSemaphoreGive(doorStateMutex);
+  } else {
+    // Fallback if mutex not available
+    d1Unlocked = door1Unlocked;
+    d2Unlocked = door2Unlocked;
+    strncpy(d1Name, door1Name, sizeof(d1Name));
+    strncpy(d2Name, door2Name, sizeof(d2Name));
+  }
+
+  // Ensure null termination
+  d1Name[MAX_DOOR_NAME_LENGTH - 1] = '\0';
+  d2Name[MAX_DOOR_NAME_LENGTH - 1] = '\0';
+
+  // Truncate door names to fit display (12 chars max for status line)
+  d1Name[12] = '\0';
+  d2Name[12] = '\0';
+
+  snprintf(line2, sizeof(line2), "%s: %s", d1Name, d1Unlocked ? "OPEN" : "LOCKED");
+  snprintf(line3, sizeof(line3), "%s: %s", d2Name, d2Unlocked ? "OPEN" : "LOCKED");
+
+  // Draw to display
+  display.clearBuffer();
+
+  // Network line (y=12 for baseline of 10pt font)
+  display.setFont(u8g2_font_6x10_tf);
+  display.drawStr(0, 12, line1);
+
+  // Separator line
+  display.drawHLine(0, 18, 128);
+
+  // Door 1 status (y=36)
+  display.setFont(u8g2_font_7x14_tf);
+  display.drawStr(0, 36, line2);
+
+  // Door 2 status (y=56)
+  display.drawStr(0, 56, line3);
+
+  display.sendBuffer();
+}
+
+// ============================================================================
 // FREERTOS TASKS
 // ============================================================================
+
+// Display Task - runs on Core 0 (low priority for status updates)
+void displayTask(void* parameter) {
+  Serial.println("Display task started on Core 0");
+
+  for (;;) {
+    updateDisplay();
+    vTaskDelay(pdMS_TO_TICKS(DISPLAY_UPDATE_INTERVAL));
+  }
+}
 
 // RFID Task - runs on Core 1 (high priority for time-critical card reading)
 void rfidTask(void* parameter) {
@@ -1156,6 +1249,9 @@ void setup() {
   // Initialize NTP (after WiFi)
   setupNTP();
 
+  // Initialize OLED display
+  setupDisplay();
+
   // Create FreeRTOS synchronization primitives
   cardsMutex = xSemaphoreCreateMutex();
   doorStateMutex = xSemaphoreCreateMutex();
@@ -1216,10 +1312,24 @@ void setup() {
     Serial.println("ERROR: Failed to create Log flush task!");
   }
 
+  result = xTaskCreatePinnedToCore(
+    displayTask,
+    "Display",
+    DISPLAY_TASK_STACK_SIZE,
+    NULL,
+    DISPLAY_TASK_PRIORITY,
+    &displayTaskHandle,
+    0  // Core 0
+  );
+  if (result != pdPASS) {
+    Serial.println("ERROR: Failed to create Display task!");
+  }
+
   Serial.println("System ready! FreeRTOS tasks started.");
   Serial.printf("  - RFID task on Core 1 (priority %d)\n", RFID_TASK_PRIORITY);
   Serial.printf("  - WiFi task on Core 0 (priority %d)\n", WIFI_TASK_PRIORITY);
   Serial.printf("  - Log flush task on Core 0 (priority %d)\n", LOG_TASK_PRIORITY);
+  Serial.printf("  - Display task on Core 0 (priority %d)\n", DISPLAY_TASK_PRIORITY);
 }
 
 void loop() {

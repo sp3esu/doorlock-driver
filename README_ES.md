@@ -10,6 +10,7 @@ Sistema de control de acceso basado en ESP32 con dos lectores de tarjetas RFID p
 
 - Dos lectores de tarjetas RFID RDM6300 de 125KHz
 - Control de acceso independiente por puerta con duración de desbloqueo configurable
+- Pantalla OLED de estado mostrando dirección IP y estado de las puertas
 - Panel de gestión web con autenticación
 - Modo de aprendizaje de tarjetas mediante interfaz web
 - Modo estación WiFi con respaldo automático a modo AP para configuración
@@ -21,6 +22,7 @@ Sistema de control de acceso basado en ESP32 con dos lectores de tarjetas RFID p
 |------------|----------|-------|
 | Placa ESP32 Dev | 1 | Cualquier ESP32 con 4MB de flash |
 | Lector RFID RDM6300 | 2 | Lectores de 125KHz |
+| Pantalla OLED SSD1306 | 1 | 128x64 I2C (0.96") |
 | Módulo de Relé | 2 | Para cerraduras electromagnéticas |
 | Cerradura Electromagnética | 2 | Se recomienda 12V |
 | Fuente de Alimentación | 1 | 12V para cerraduras, 5V/3.3V para ESP32 |
@@ -33,6 +35,8 @@ Sistema de control de acceso basado en ESP32 con dos lectores de tarjetas RFID p
 | GPIO17 | RX Lector 2 | Conectar a TX del RDM6300 |
 | GPIO18 | Cerradura Puerta 1 | LOW = desbloqueado |
 | GPIO19 | Cerradura Puerta 2 | LOW = desbloqueado |
+| GPIO21 | OLED SDA | Datos I2C |
+| GPIO22 | OLED SCL | Reloj I2C |
 | GPIO2 | LED de Estado | LED integrado |
 
 ### Pinout del Módulo RDM6300
@@ -71,6 +75,13 @@ VIN(5V)<------------ VCC
 ESP32                Módulo de Relé (por puerta)
 -----                ---------------------------
 GPIO18/19 ---------> IN
+GND       ---------> GND
+
+ESP32                Pantalla OLED SSD1306 (128x64)
+-----                ------------------------------
+GPIO21    ---------> SDA
+GPIO22    ---------> SCL
+3.3V      ---------> VCC
 GND       ---------> GND
 ```
 
@@ -232,8 +243,8 @@ Usa ESP32 NVS (Non-Volatile Storage):
 ## Uso de Memoria
 
 ```
-RAM:   15.1% (49.6KB de 320KB)
-Flash: 65.7% (861KB de 1.3MB)
+RAM:   16.5% (54KB de 320KB)
+Flash: 50.7% (997KB de 1.9MB)
 ```
 
 ## Licencia

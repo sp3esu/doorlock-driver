@@ -10,6 +10,7 @@ System kontroli dostępu oparty na ESP32 z dwoma czytnikami kart RFID do zarząd
 
 - Dwa czytniki kart RFID RDM6300 125KHz
 - Niezależna kontrola dostępu do drzwi z konfigurowalnym czasem odblokowania
+- Wyświetlacz OLED pokazujący adres IP i stan drzwi
 - Panel zarządzania przez przeglądarkę z uwierzytelnianiem
 - Tryb uczenia kart przez interfejs webowy
 - Tryb stacji WiFi z automatycznym przełączaniem na AP w przypadku braku połączenia
@@ -21,6 +22,7 @@ System kontroli dostępu oparty na ESP32 z dwoma czytnikami kart RFID do zarząd
 |-----------|-------|-------|
 | Płytka ESP32 Dev | 1 | Dowolny ESP32 z 4MB flash |
 | Czytnik RFID RDM6300 | 2 | Czytniki 125KHz |
+| Wyświetlacz OLED SSD1306 | 1 | 128x64 I2C (0.96") |
 | Moduł przekaźnika | 2 | Do zamków elektromagnetycznych |
 | Zamek elektromagnetyczny | 2 | Zalecane 12V |
 | Zasilacz | 1 | 12V do zamków, 5V/3.3V do ESP32 |
@@ -33,6 +35,8 @@ System kontroli dostępu oparty na ESP32 z dwoma czytnikami kart RFID do zarząd
 | GPIO17 | RX Czytnika 2 | Podłącz do TX RDM6300 |
 | GPIO18 | Zamek Drzwi 1 | LOW = odblokowany |
 | GPIO19 | Zamek Drzwi 2 | LOW = odblokowany |
+| GPIO21 | OLED SDA | Dane I2C |
+| GPIO22 | OLED SCL | Zegar I2C |
 | GPIO2 | Dioda LED statusu | Wbudowana dioda LED |
 
 ### Pinout Modułu RDM6300
@@ -71,6 +75,13 @@ VIN(5V)<------------ VCC
 ESP32                Moduł przekaźnika (dla każdych drzwi)
 -----                -----------------------------------
 GPIO18/19 ---------> IN
+GND       ---------> GND
+
+ESP32                Wyświetlacz OLED SSD1306 (128x64)
+-----                ---------------------------------
+GPIO21    ---------> SDA
+GPIO22    ---------> SCL
+3.3V      ---------> VCC
 GND       ---------> GND
 ```
 
@@ -232,8 +243,8 @@ Używa ESP32 NVS (Non-Volatile Storage):
 ## Zużycie Pamięci
 
 ```
-RAM:   15.1% (49.6KB z 320KB)
-Flash: 65.7% (861KB z 1.3MB)
+RAM:   16.5% (54KB z 320KB)
+Flash: 50.7% (997KB z 1.9MB)
 ```
 
 ## Licencja

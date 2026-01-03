@@ -10,6 +10,7 @@ ESP32-based access control system with dual RFID card readers for two-door manag
 
 - Dual RDM6300 125KHz RFID card readers
 - Independent door access control with configurable unlock duration
+- OLED status display showing IP address and door states
 - Web-based management panel with authentication
 - Card learning mode via web interface
 - WiFi station mode with automatic AP fallback for setup
@@ -21,6 +22,7 @@ ESP32-based access control system with dual RFID card readers for two-door manag
 |-----------|----------|-------|
 | ESP32 Dev Board | 1 | Any ESP32 with 4MB flash |
 | RDM6300 RFID Reader | 2 | 125KHz readers |
+| SSD1306 OLED Display | 1 | 128x64 I2C (0.96") |
 | Relay Module | 2 | For electromagnetic locks |
 | Electromagnetic Lock | 2 | 12V recommended |
 | Power Supply | 1 | 12V for locks, 5V/3.3V for ESP32 |
@@ -33,6 +35,8 @@ ESP32-based access control system with dual RFID card readers for two-door manag
 | GPIO17 | Reader 2 RX | Connect to RDM6300 TX |
 | GPIO18 | Door 1 Lock | LOW = unlock |
 | GPIO19 | Door 2 Lock | LOW = unlock |
+| GPIO21 | OLED SDA | I2C Data |
+| GPIO22 | OLED SCL | I2C Clock |
 | GPIO2 | Status LED | Built-in LED |
 
 ### RDM6300 Module Pinout
@@ -71,6 +75,13 @@ VIN(5V)<------------ VCC
 ESP32                Relay Module (per door)
 -----                ----------------------
 GPIO18/19 ---------> IN
+GND       ---------> GND
+
+ESP32                SSD1306 OLED (128x64)
+-----                ---------------------
+GPIO21    ---------> SDA
+GPIO22    ---------> SCL
+3.3V      ---------> VCC
 GND       ---------> GND
 ```
 
@@ -232,8 +243,8 @@ Uses ESP32 NVS (Non-Volatile Storage):
 ## Memory Usage
 
 ```
-RAM:   15.1% (49.6KB of 320KB)
-Flash: 65.7% (861KB of 1.3MB)
+RAM:   16.5% (54KB of 320KB)
+Flash: 50.7% (997KB of 1.9MB)
 ```
 
 ## License
